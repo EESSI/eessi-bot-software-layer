@@ -374,7 +374,6 @@ class EESSIBotActionFilter:
             return any(alternative == context_value for alternative in filter_value.split('+'))
         return filter_value == context_value
 
-    @staticmethod
     def check_build_filters(self, context):
         """
         Checks if the filter in self matches a given context which is defined
