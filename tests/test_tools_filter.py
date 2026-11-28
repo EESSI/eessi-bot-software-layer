@@ -19,10 +19,12 @@ import pytest
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
 from tools.filter import (COMPONENT_TOO_SHORT,
                           COMPONENT_UNKNOWN,
+                          DUPLICATE_FILTER_COMPONENT,
                           EESSIBotActionFilter,
                           EESSIBotActionFilterError,
                           FILTER_COMPONENT_ACCEL,
                           FILTER_COMPONENT_ARCH,
+                          FILTER_COMPONENT_EXPORT,
                           FILTER_COMPONENT_INST,
                           FILTER_COMPONENT_REPO,
                           FILTER_EMPTY_VALUE,
@@ -79,9 +81,9 @@ def test_add_non_wellformed_filter_from_string():
 def test_add_single_action_filter():
     af = EESSIBotActionFilter("")
     component = 'arch'
-    value = '.*intel.*'
+    value = 'x86_64/intel/cascadelake'
     af.add_filter(component, value)
-    expected = "architecture:.*intel.*"
+    expected = f"architecture:{value}"
     actual = af.to_string()
     assert expected == actual
 
@@ -89,7 +91,7 @@ def test_add_single_action_filter():
 def test_add_non_supported_component():
     af = EESSIBotActionFilter("")
     component = 'machine'
-    value = '.*intel.*'
+    value = 'x86_64/intel/cascadelake'
     with pytest.raises(Exception) as err:
         af.add_filter(component, value)
     assert err.type == EESSIBotActionFilterError
@@ -100,7 +102,7 @@ def test_add_non_supported_component():
 def test_add_too_short_supported_component():
     af = EESSIBotActionFilter("")
     component = 'a'
-    value = '.*intel.*'
+    value = 'x86_64/intel/cascadelake'
     with pytest.raises(Exception) as err:
         af.add_filter(component, value)
     assert err.type == EESSIBotActionFilterError
@@ -112,26 +114,26 @@ def test_add_too_short_supported_component():
 def complex_filter():
     af = EESSIBotActionFilter("")
     component1 = 'arch'
-    value1 = '.*intel.*'
+    value1 = 'x86_64/intel/cascadelake'
     af.add_filter(component1, value1)
     component2 = 'repo'
-    value2 = 'nessi.no-2022.*'
+    value2 = 'nessi.no-2022.A'
     af.add_filter(component2, value2)
     component3 = 'inst'
-    value3 = '[aA]'
+    value3 = 'A'
     af.add_filter(component3, value3)
     yield af
 
 
 def test_remove_existing_filter(complex_filter):
-    component1 = 'architecture'
-    value1 = '.*intel.*'
+    component1 = FILTER_COMPONENT_ARCH
+    value1 = 'x86_64/intel/cascadelake'
     filter_string1 = f"{component1}:{value1}"
-    component2 = 'repository'
-    value2 = 'nessi.no-2022.*'
+    component2 = FILTER_COMPONENT_REPO
+    value2 = 'nessi.no-2022.A'
     filter_string2 = f"{component2}:{value2}"
-    component3 = 'instance'
-    value3 = '[aA]'
+    component3 = FILTER_COMPONENT_INST
+    value3 = 'A'
     filter_string3 = f"{component3}:{value3}"
 
     # remove last filter
@@ -201,57 +203,33 @@ def test_empty_filter_to_string():
     assert expected == actual
 
 
-def test_empty_filter_empty_context_no_component():
+@pytest.mark.parametrize("context,components,expected", [
+    # no filters defined and nothing required --> match
+    ({}, [], True),
+    # no filters defined, but context present and nothing required --> match
+    ({"architecture": "x86_64"}, [], True),
+    # no filters defined, required component cannot be matched by any filter --> no match
+    ({"architecture": "x86_64"}, [FILTER_COMPONENT_ARCH], False),
+    # no filters defined, required component missing from context --> no match
+    ({}, [FILTER_COMPONENT_ARCH], False),
+])
+def test_empty_filter_check_filters(context, components, expected):
     af = EESSIBotActionFilter("")
-    context = {}
-    components = []
     actual = af.check_filters(context, components)
-    expected = True
-    assert expected == actual
-
-
-def test_empty_filter_arch_context_no_component():
-    af = EESSIBotActionFilter("")
-    context = {"arch": "foo"}
-    components = []
-    actual = af.check_filters(context, components)
-    expected = True
-    assert expected == actual
-
-
-def test_empty_filter_arch_context_arch_component():
-    af = EESSIBotActionFilter("")
-    context = {"arch": "foo"}
-    components = [FILTER_COMPONENT_ARCH]
-    actual = af.check_filters(context, components)
-    expected = False
-    # if component to check is given, they need to be present in filter and
-    # context
-    assert expected == actual
-
-
-def test_empty_filter_empty_context_arch_component():
-    af = EESSIBotActionFilter("")
-    context = {}
-    components = [FILTER_COMPONENT_ARCH]
-    actual = af.check_filters(context, components)
-    expected = False
-    # if component to check is given, they need to be present in filter and
-    # context
     assert expected == actual
 
 
 def test_arch_filter_to_string():
     af = EESSIBotActionFilter("")
     component = 'arch'
-    value = '.*intel.*'
+    value = 'x86_64/intel/cascadelake'
     af.add_filter(component, value)
     expected = f"architecture:{value}"
     actual = af.to_string()
     assert expected == actual
 
 
-def test_arch_filter_no_context_other_component():
+def test_arch_filter_unknown_component_raises():
     af = EESSIBotActionFilter("")
     component = 'arch'
     value = 'x86_64/intel/cascadelake'
@@ -265,88 +243,37 @@ def test_arch_filter_no_context_other_component():
     assert str(err.value) == expected_msg
 
 
-def test_arch_filter_arch_context_arch_component():
+@pytest.mark.parametrize("context,components,expected", [
+    # filter matches context for required component
+    ({"architecture": "x86_64/intel/cascadelake"}, [FILTER_COMPONENT_ARCH], True),
+    # nothing required, filter matches context
+    ({"architecture": "x86_64/intel/cascadelake"}, [], True),
+    # nothing required, but context lacks the filter's component --> no match
+    ({}, [], False),
+    # required component missing from both filter and context --> no match
+    ({}, [FILTER_COMPONENT_ARCH], False),
+    # required component not provided by filter --> no match
+    ({"architecture": "x86_64/intel/cascadelake"}, [FILTER_COMPONENT_INST], False),
+    # second required component not provided by filter --> no match
+    ({"architecture": "x86_64/intel/cascadelake"}, [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_INST], False),
+])
+def test_arch_filter_check_filters(context, components, expected):
     af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {"architecture": "x86_64/intel/cascadelake"}
-    components = [FILTER_COMPONENT_ARCH]
+    af.add_filter('arch', 'x86_64/intel/cascadelake')
     actual = af.check_filters(context, components)
-    expected = True
-    assert expected == actual
-
-
-def test_arch_filter_arch_context_no_component():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {"architecture": "x86_64/intel/cascadelake"}
-    components = []
-    actual = af.check_filters(context, components)
-    expected = True
-    assert expected == actual
-
-
-def test_arch_filter_no_context_no_component():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {}
-    components = []
-    actual = af.check_filters(context, components)
-    expected = False  # due to check two "all filters have to be present in context"
-    assert expected == actual
-
-
-def test_arch_filter_no_context_arch_component():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {}
-    components = [FILTER_COMPONENT_ARCH]
-    actual = af.check_filters(context, components)
-    expected = False
-    assert expected == actual
-
-
-def test_arch_filter_arch_context_inst_component():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {"architecture": "x86_64/intel/cascadelake"}
-    components = [FILTER_COMPONENT_INST]
-    actual = af.check_filters(context, components)
-    expected = False
-    assert expected == actual
-
-
-def test_arch_filter_arch_context_two_components():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64/intel/cascadelake'
-    af.add_filter(component, value)
-    context = {"architecture": "x86_64/intel/cascadelake"}
-    components = [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_INST]
-    actual = af.check_filters(context, components)
-    expected = False
     assert expected == actual
 
 
 def test_complex_filter_to_string(complex_filter):
-    expected = "architecture:.*intel.*"
-    expected += " repository:nessi.no-2022.*"
-    expected += " instance:[aA]"
+    expected = "architecture:x86_64/intel/cascadelake"
+    expected += " repository:nessi.no-2022.A"
+    expected += " instance:A"
     actual = complex_filter.to_string()
     assert expected == actual
 
 
-def test_complex_filter_no_context_other_component(complex_filter):
-    context = {"architecture": ".*intel.*"}
+def test_complex_filter_unknown_component_raises(complex_filter):
+    context = {"architecture": "x86_64/intel/cascadelake"}
     components = ['OTHER']
     with pytest.raises(Exception) as err:
         complex_filter.check_filters(context, components)
@@ -355,86 +282,33 @@ def test_complex_filter_no_context_other_component(complex_filter):
     assert str(err.value) == expected_msg
 
 
-def test_complex_filter_no_context_no_component(complex_filter):
-    context = {}
-    components = []
-    expected = False  # due to check two "all filters have to be present in context"
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_complex_filter_arch_context_arch_component(complex_filter):
-    context = {"architecture": ".*intel.*"}
-    components = [FILTER_COMPONENT_ARCH]
-    expected = False  # due to check two "all filters have to be present in context"
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_complex_filter_job_context_arch_component(complex_filter):
-    context = {"architecture": ".*intel.*", "job": 1234}
-    components = [FILTER_COMPONENT_ARCH]
-    expected = False  # due to check two "all filters have to be present in context"
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_complex_filter_repo_context_arch_and_repo_components(complex_filter):
-    context = {"architecture": ".*intel.*", "repository": "EESSI"}
-    components = [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_REPO]
-    expected = False  # due to check two "all filters have to be present in context"
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-# A context lacking keys for components in the filter shouldn't match
-def test_match_sparse_context(complex_filter):
-    context = {"architecture": "x86_64/intel/cascadelake"}
-    components = []
-    expected = False
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_matching_context(complex_filter):
-    context = {"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "A"}
-    components = [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_REPO]
-    expected = False  # because pattern as defined in complex_filter are not supported anymore
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_non_match_architecture_context(complex_filter):
-    context = {"architecture": "x86_64/amd/zen4", "repository": "EESSI", "instance": "mybot", "job": 1234}
-    components = [FILTER_COMPONENT_ARCH]
-    expected = False
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_non_match_repository_context(complex_filter):
-    context = {"architecture": "x86_64/intel/cascadelake", "repository": "EESSI", "instance": "A"}
-    components = [FILTER_COMPONENT_REPO]
-    expected = False
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-def test_non_match_instance_context(complex_filter):
-    context = {"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "B"}
-    components = [FILTER_COMPONENT_INST]
-    expected = False
-    actual = complex_filter.check_filters(context, components)
-    assert expected == actual
-
-
-# If additional keys are present in the context for which no filter component is defined
-# it should not prevent a match
-def test_match_additional_context(complex_filter):
-    context = {"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "A",
-               "job": 1234}
-    components = [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_INST, FILTER_COMPONENT_REPO]
-    expected = False  # exact value match is preventing success as complex_filter uses pattern
+@pytest.mark.parametrize("context,components,expected", [
+    # empty context: filters are not present in context --> no match
+    ({}, [], False),
+    # only architecture provided in context: repository and instance filters
+    # are not present in context --> no match
+    ({"architecture": "x86_64/intel/cascadelake"}, [FILTER_COMPONENT_ARCH], False),
+    # context only provides filter components partially --> no match
+    ({"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A"},
+     [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_REPO], False),
+    # all filter components match the context --> match
+    ({"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "A"},
+     [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_REPO], True),
+    # additional context keys that have no filter do not prevent a match
+    ({"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "A",
+      "job": 1234},
+     [FILTER_COMPONENT_ARCH, FILTER_COMPONENT_INST, FILTER_COMPONENT_REPO], True),
+    # mismatching architecture value --> no match
+    ({"architecture": "x86_64/amd/zen4", "repository": "EESSI", "instance": "mybot", "job": 1234},
+     [FILTER_COMPONENT_ARCH], False),
+    # mismatching repository value --> no match
+    ({"architecture": "x86_64/intel/cascadelake", "repository": "EESSI", "instance": "A"},
+     [FILTER_COMPONENT_REPO], False),
+    # mismatching instance value --> no match
+    ({"architecture": "x86_64/intel/cascadelake", "repository": "nessi.no-2022.A", "instance": "B"},
+     [FILTER_COMPONENT_INST], False),
+])
+def test_complex_filter_check_filters(complex_filter, context, components, expected):
     actual = complex_filter.check_filters(context, components)
     assert expected == actual
 
@@ -633,6 +507,60 @@ def test_check_build_filters_multi_cc_accel():
         FILTER_COMPONENT_ACCEL: "nvidia/cc80"
     }
     assert action_filter.check_build_filters(matching_context) is True
+
+
+def test_duplicate_action_filter_component_rejected():
+    """Specifying multiple values for the same action filter component requires
+    OR matching, which is not supported and hence rejected"""
+    af = EESSIBotActionFilter("")
+    af.add_filter(FILTER_COMPONENT_ARCH, 'x86_64/intel/cascadelake')
+    with pytest.raises(Exception) as err:
+        af.add_filter(FILTER_COMPONENT_ARCH, 'x86_64/amd/zen4')
+    assert err.type == EESSIBotActionFilterError
+    expected_msg = DUPLICATE_FILTER_COMPONENT.format(component=FILTER_COMPONENT_ARCH, value='x86_64/amd/zen4')
+    assert str(err.value) == expected_msg
+
+
+def test_duplicate_non_action_filter_component_allowed():
+    """Non-action filter components are exempt from the duplicate component
+    rejection, since multiple values are legitimate for those"""
+    af = EESSIBotActionFilter("")
+    af.add_filter(FILTER_COMPONENT_EXPORT, 'DEBUG=true')
+    af.add_filter(FILTER_COMPONENT_EXPORT, 'VERBOSE=1')
+    assert len(af.get_filter_by_component(FILTER_COMPONENT_EXPORT)) == 2
+
+
+def test_context_accelerator_requires_accel_filter():
+    """If the context defines an accelerator, an accelerator filter must be
+    provided; this prevents CPU-only builds on GPU nodes unless explicitly
+    intended"""
+    action_filter = EESSIBotActionFilter("arch:x86_64 inst:AWS repo:eessi-2023.06")
+    context = {
+        FILTER_COMPONENT_ARCH: "x86_64",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2023.06",
+        FILTER_COMPONENT_ACCEL: "nvidia/cc80"
+    }
+    assert action_filter.check_build_filters(context) is False
+
+    # providing an accelerator filter resolves the problem
+    action_filter = EESSIBotActionFilter("arch:x86_64 inst:AWS repo:eessi-2023.06 accel:nvidia/cc80")
+    assert action_filter.check_build_filters(context) is True
+
+
+def test_check_build_filters_multi_cc_accel_no_match():
+    """An accelerator filter listing multiple CUDA compute capabilities only
+    matches if the accelerator in the context is one of the listed values"""
+    action_filter = EESSIBotActionFilter(
+        "arch:aarch64/neoverse_v1 inst:AWS repo:eessi-2023.06 accel:nvidia/cc70+nvidia/cc80+nvidia/cc90"
+    )
+    context = {
+        FILTER_COMPONENT_ARCH: "linux/aarch64/neoverse_v1",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2023.06",
+        FILTER_COMPONENT_ACCEL: "nvidia/cc100"
+    }
+    assert action_filter.check_build_filters(context) is False
 
 
 def test_to_string():
