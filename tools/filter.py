@@ -419,7 +419,7 @@ class EESSIBotActionFilter:
         non_action_filters = [FILTER_COMPONENT_EXPORT, FILTER_COMPONENT_JOB_ENV_VARS, FILTER_COMPONENT_SUBMIT_ARGS]
         for af in self.action_filters:
             if af.component in non_action_filters:
-                log(f"{fn}(): skipping non-action filter component {component}")
+                log(f"{fn}(): skipping non-action filter component {af.component}")
                 continue
 
             if af.component in context:
