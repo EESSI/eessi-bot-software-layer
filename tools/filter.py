@@ -63,7 +63,10 @@ COMPONENT_UNKNOWN = "unknown component={component} in {component}:{value}"
 FILTER_EMPTY_VALUE = "value in filter string '{filter_string}' is empty"
 FILTER_FORMAT_ERROR = "filter string '{filter_string}' does not conform to format 'component:value'"
 UNKNOWN_COMPONENT_CONST = "unknown component constant {component}"
-DUPLICATE_FILTER_COMPONENT = "duplicate filter component '{component}' with value '{value}'; specifying multiple values for a single component is not supported"
+DUPLICATE_FILTER_COMPONENT = (
+    "duplicate filter component '{component}' with value '{value}';"
+    " specifying multiple values for a single component is not supported"
+)
 
 # components that are not action filters (they specify arguments to build jobs
 # or job submission rather than limiting the context in which a command applies)
