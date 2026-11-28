@@ -341,6 +341,30 @@ class EESSIBotActionFilter:
             context_value = context_value.replace('=', '/')
         return context_value
 
+    @staticmethod
+    def filter_value_matches(component, filter_value, context_value):
+        """
+        Checks whether a filter value matches a normalized context value.
+
+        For the accelerator component, a filter value may specify multiple
+        alternatives separated by '+' (e.g. 'nvidia/cc70+nvidia/cc80'); such
+        a value matches if any of the alternatives equals the context value.
+        This supports, for example, building for multiple CUDA compute
+        capabilities when no 'on:' argument was provided and the 'for:'
+        argument doubles as the action filter.
+
+        Args:
+            component (string): one of FILTER_COMPONENTS
+            filter_value (string): value of the filter for this component
+            context_value (string): normalized value of the component in the context
+
+        Returns:
+            (bool): True if the filter value matches the context value
+        """
+        if component == FILTER_COMPONENT_ACCEL:
+            return any(alternative == context_value for alternative in filter_value.split('+'))
+        return filter_value == context_value
+
     def check_build_filters(self, context):
         """
         Checks if the filter in self matches a given context which is defined
@@ -431,7 +455,7 @@ class EESSIBotActionFilter:
                 context_value = self.normalize_context_value(component, context[component])
                 for filter_value in filter_values:
                     # TODO should we support both pattern matching and exact matching via the configuration?
-                    if filter_value != context_value:
+                    if not self.filter_value_matches(component, filter_value, context_value):
                         msg = f"{fn}(): filter value '{filter_value}'"
                         msg += f" does not match context value '{context_value}'"
                         msg += f" for component '{component}';"
@@ -456,7 +480,7 @@ class EESSIBotActionFilter:
             if af.component in context:
                 context_value = self.normalize_context_value(af.component, context[af.component])
 
-                if af.value != context_value:
+                if not self.filter_value_matches(af.component, af.value, context_value):
                     msg = f"{fn}(): filter value '{af.value}'"
                     msg += f" does not match context value '{context_value}'"
                     msg += f" for component '{af.component}';"
