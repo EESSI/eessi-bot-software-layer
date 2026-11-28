@@ -375,29 +375,6 @@ class EESSIBotActionFilter:
         return filter_value == context_value
 
     @staticmethod
-    def normalize_context_value(component, context_value):
-        """
-        Normalizes a context value for the given component so that it is
-        comparable to the corresponding filter value.
-
-        Args:
-            component (string): one of FILTER_COMPONENTS
-            context_value (string): value of the component in the context
-
-        Returns:
-            (string): normalized context value
-        """
-        if component == FILTER_COMPONENT_ARCH:
-            if context_value.startswith('linux'):
-                # strip leading OS name from architecture string
-                context_value = '/'.join(context_value.split('/')[1:])
-            # replace '-' with '/' in architecture string
-            context_value = context_value.replace('-', '/')
-        if component == FILTER_COMPONENT_ACCEL:
-            # replace '=' with '/' in accelerator string
-            context_value = context_value.replace('=', '/')
-        return context_value
-
     def check_build_filters(self, context):
         """
         Checks if the filter in self matches a given context which is defined
