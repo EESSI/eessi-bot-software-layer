@@ -617,6 +617,24 @@ def test_check_build_filters():
     assert action_filter.check_build_filters(non_matching_context) is False
 
 
+def test_check_build_filters_multi_cc_accel():
+    """Test that an accelerator filter listing multiple CUDA compute capabilities
+    (e.g. 'accel:nvidia/cc70+nvidia/cc80+nvidia/cc90') matches a context whose
+    accelerator is one of the listed values"""
+    action_filter = EESSIBotActionFilter(
+        "arch:aarch64/neoverse_v1 inst:AWS repo:eessi-2023.06 accel:nvidia/cc70+nvidia/cc80+nvidia/cc90"
+    )
+
+    # Context with an accelerator that is one of the listed values
+    matching_context = {
+        FILTER_COMPONENT_ARCH: "linux/aarch64/neoverse_v1",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2023.06",
+        FILTER_COMPONENT_ACCEL: "nvidia/cc80"
+    }
+    assert action_filter.check_build_filters(matching_context) is True
+
+
 def test_to_string():
     """Test converting filters to string"""
     filter_str = "arch:x86_64 inst:AWS repo:eessi-2023.06"

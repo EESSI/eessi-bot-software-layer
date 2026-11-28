@@ -880,7 +880,12 @@ def prepare_jobs(cfg, event_info, action_filter, build_params):
                 if 'accel' in partition_info:
                     context['accelerator'] = partition_info['accel']
                 log(f"{fn}(): context is '{json.dumps(context, indent=4)}'")
-                if not action_filter.check_build_filters(context):
+                try:
+                    filters_satisfied = action_filter.check_build_filters(context)
+                except tools_filter.EESSIBotActionFilterError as err:
+                    log(f"ERROR: {fn}(): failed to check filter(s) against context: {err}")
+                    continue
+                if not filters_satisfied:
                     log(f"{fn}(): context does NOT satisfy filter(s), skipping")
                     continue
                 else:

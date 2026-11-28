@@ -63,6 +63,11 @@ COMPONENT_UNKNOWN = "unknown component={component} in {component}:{value}"
 FILTER_EMPTY_VALUE = "value in filter string '{filter_string}' is empty"
 FILTER_FORMAT_ERROR = "filter string '{filter_string}' does not conform to format 'component:value'"
 UNKNOWN_COMPONENT_CONST = "unknown component constant {component}"
+DUPLICATE_FILTER_COMPONENT = "duplicate filter component '{component}' with value '{value}'; specifying multiple values for a single component is not supported"
+
+# components that are not action filters (they specify arguments to build jobs
+# or job submission rather than limiting the context in which a command applies)
+NON_ACTION_FILTERS = [FILTER_COMPONENT_EXPORT, FILTER_COMPONENT_JOB_ENV_VARS, FILTER_COMPONENT_SUBMIT_ARGS]
 
 Filter = namedtuple('Filter', ('component', 'value'))
 
@@ -137,7 +142,10 @@ class EESSIBotActionFilter:
 
         Raises:
            EESSIBotActionFilterError: raised if unknown component is provided
-                as argument
+               as argument, or if a filter for the same action filter component
+               is already defined (specifying multiple values for a single
+               action filter component would require OR matching, which is not
+               supported)
         """
         # check if component is supported
         # - it is a 3+ character-long string, _and_
@@ -160,6 +168,16 @@ class EESSIBotActionFilter:
                 full_component = cis
                 break
         if full_component:
+            # reject multiple values for the same component, since that would
+            # require OR matching which is not supported;
+            # non-action filter components (e.g. export variables, submit args)
+            # are exempt, multiple values are allowed for those
+            if full_component not in NON_ACTION_FILTERS and any(
+                _filter.component == full_component for _filter in self.action_filters
+            ):
+                msg = DUPLICATE_FILTER_COMPONENT.format(component=full_component, value=value)
+                log(msg)
+                raise EESSIBotActionFilterError(msg)
             log(f"processing component {component}")
             # replace '-' with '/' in value when using 'architecture' filter
             #   component (done to make sure that values are comparable)
@@ -299,6 +317,30 @@ class EESSIBotActionFilter:
             filter_str_list.append(f"{component}:{value}")
         return " ".join(filter_str_list)
 
+    @staticmethod
+    def normalize_context_value(component, context_value):
+        """
+        Normalizes a context value for the given component so that it is
+        comparable to the corresponding filter value.
+
+        Args:
+            component (string): one of FILTER_COMPONENTS
+            context_value (string): value of the component in the context
+
+        Returns:
+            (string): normalized context value
+        """
+        if component == FILTER_COMPONENT_ARCH:
+            if context_value.startswith('linux'):
+                # strip leading OS name from architecture string
+                context_value = '/'.join(context_value.split('/')[1:])
+            # replace '-' with '/' in architecture string
+            context_value = context_value.replace('-', '/')
+        if component == FILTER_COMPONENT_ACCEL:
+            # replace '=' with '/' in accelerator string
+            context_value = context_value.replace('=', '/')
+        return context_value
+
     def check_build_filters(self, context):
         """
         Checks if the filter in self matches a given context which is defined
@@ -365,10 +407,8 @@ class EESSIBotActionFilter:
         #
         # we iterate over the components and verify if their value in the given
         #   context equals the corresponding value in the filter
-        non_action_filters = [FILTER_COMPONENT_EXPORT, FILTER_COMPONENT_JOB_ENV_VARS, FILTER_COMPONENT_SUBMIT_ARGS]
-
         for component in components:
-            if component in non_action_filters:
+            if component in NON_ACTION_FILTERS:
                 log(f"{fn}(): skipping non-action filter component {component}")
                 continue
 
@@ -388,15 +428,7 @@ class EESSIBotActionFilter:
             if component in context:
                 # check if all values for the filter are identical to the value
                 #   of the component in the context
-                context_value = context[component]
-                if component == FILTER_COMPONENT_ARCH:
-                    if context_value.startswith('linux'):
-                        # strip leading OS name from architecture string
-                        context_value = '/'.join(context_value.split('/')[1:])
-                    # replace '-' with '/' in architecture string
-                    context_value = context_value.replace('-', '/')
-                if component == FILTER_COMPONENT_ACCEL:
-                    context_value = context_value.replace('=', '/')
+                context_value = self.normalize_context_value(component, context[component])
                 for filter_value in filter_values:
                     # TODO should we support both pattern matching and exact matching via the configuration?
                     if filter_value != context_value:
@@ -416,20 +448,13 @@ class EESSIBotActionFilter:
         #
         # we iterate over all defined filters
         # Skip export variables, job env vars and submit args: they are not action filters
-        non_action_filters = [FILTER_COMPONENT_EXPORT, FILTER_COMPONENT_JOB_ENV_VARS, FILTER_COMPONENT_SUBMIT_ARGS]
         for af in self.action_filters:
-            if af.component in non_action_filters:
+            if af.component in NON_ACTION_FILTERS:
                 log(f"{fn}(): skipping non-action filter component {af.component}")
                 continue
 
             if af.component in context:
-                context_value = context[af.component]
-                # replace - with / in architecture component
-                if af.component == FILTER_COMPONENT_ARCH:
-                    context_value = context_value.replace('-', '/')
-                # replace = with / in accelerator component
-                if af.component == FILTER_COMPONENT_ACCEL:
-                    context_value = context_value.replace('=', '/')
+                context_value = self.normalize_context_value(af.component, context[af.component])
 
                 if af.value != context_value:
                     msg = f"{fn}(): filter value '{af.value}'"
