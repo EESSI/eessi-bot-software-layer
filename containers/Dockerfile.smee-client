@@ -1,5 +1,5 @@
-# pin base image to specific hash (corresponding to lts-alpine)
-FROM node@sha256:f36fed0b2129a8492535e2853c64fbdbd2d29dc1219ee3217023ca48aebd3787
+# pin base image to specific hash (corresponding to lts-alpine, Node version 26.13.1)
+FROM node@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 
 # create app dir for locked installation
 WORKDIR /app
