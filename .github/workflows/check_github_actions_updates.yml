@@ -54,26 +54,32 @@ jobs:
         run: |
           findings=""
           skipped=""
-          # log a warning and remember the entry for the report
+          # entries that cannot be checked are neither silently ignored nor
+          # treated as failures: log a warning (visible in the step log) and
+          # collect them, so they show up in the report under 'Skipped'
           skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
           while IFS= read -r uses_line; do
             # extract action and reference from lines like:
             #   uses: actions/checkout@<ref>
-            # ('sed -n ... p' prints nothing if the line doesn't match)
+            # the sed calls print their result only when the line matches;
+            # otherwise the variables stay empty, which is handled below
             action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${uses_line}")
             reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${uses_line}")
             if [ -z "${action}" ] || [ -z "${reference}" ]; then
               skip "\`${uses_line}\`: could not parse"
               continue
             fi
-            # only references that are not a full 40-character SHA are a problem
+            # references like branch or tag names are mutable: what they point
+            # to can change at any time; only a full 40-character commit SHA
+            # guarantees that the workflow always runs the exact same code
             if ! grep -qE '^[0-9a-f]{40}$' <<<"${reference}"; then
               findings+="- \`${action}\` is referenced via mutable \`${reference}\`,"
               findings+=" not pinned to a full commit SHA"$'\n'
             fi
           done < <("${RUNNER_TEMP}/list-uses.sh")
 
-          # strip trailing newlines, so the sections don't end with a blank line
+          # each entry collected above ended with a newline; remove that last
+          # one, so the report section below does not end with a blank line
           findings=${findings%$'\n'}
           skipped=${skipped%$'\n'}
           # NOTE on the here-documents below:
@@ -108,7 +114,9 @@ jobs:
           newer=""
           mismatches=""
           skipped=""
-          # log a warning and remember the entry for the report
+          # entries that cannot be checked are neither silently ignored nor
+          # treated as failures: log a warning (visible in the step log) and
+          # collect them, so they show up in the report under 'Skipped'
           skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
           while IFS= read -r uses_line; do
             # extract owner/repo, SHA and version from lines like:
@@ -126,15 +134,21 @@ jobs:
               continue
             fi
 
-            # get all tags of the action, including peeled (^{}) entries of
-            # annotated tags; one request per action for both checks below
+            # fetch all tags of the action in one go; the result is reused for
+            # both the SHA/tag check and the release check below (avoids a
+            # second network round-trip per action)
             if ! tags=$(git ls-remote --tags "https://github.com/${action}.git"); then
               skip "\`${action}\`: could not list tags"
               continue
             fi
 
-            # SHA/tag check: commit the pinned tag points to; prefer the peeled
-            # (^{}) entry (annotated tag), fall back to the plain ref (lightweight tag)
+            # determine the commit that the version tag from the comment
+            # points to, so it can be compared with the pinned SHA;
+            # git ls-remote lists annotated tags twice:
+            #   refs/tags/vX.Y.Z     -> the tag object itself
+            #   refs/tags/vX.Y.Z^{}  -> the commit it points to ("peeled")
+            # for lightweight tags both entries are the commit; so prefer the
+            # peeled entry when present and fall back to the plain ref
             tagged_sha=$(awk -v ref="refs/tags/${tag}" '
               $2 == ref "^{}" { peeled = $1 }
               $2 == ref       { plain = $1 }
@@ -148,8 +162,11 @@ jobs:
               mismatches+=" differs from commit tagged ${tag} (${tagged_sha})"$'\n'
             fi
 
-            # release check: latest stable release = highest vX.Y.Z tag;
-            # pre-releases (v2.0.0-rc.1) and floating tags (v4, v4.2) are ignored
+            # determine the latest stable release: of all vX.Y.Z tags, take
+            # the highest in version order ('sort -V' sorts by version, so
+            # v7.10.0 > v7.9.0, unlike a plain sort); pre-release tags such
+            # as v2.0.0-rc.1 and floating tags such as v4 or v4.2 do not
+            # match the pattern and are thus ignored
             latest_tag=$(awk '{print $2}' <<<"${tags}" \
               | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
               | sort -V | tail -1)
@@ -157,11 +174,14 @@ jobs:
               skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
               continue
             fi
-            # only report if the latest tag is actually newer (version order,
-            # not just different, e.g. when a pre-release is pinned)
+            # report only if the latest tag is really newer than the pinned
+            # one; simply comparing for inequality is not enough, since a
+            # pre-release could be pinned (e.g. v2.0.0-rc.1 vs latest v1.9.0)
             if [ "${latest_tag}" != "${tag}" ] \
                && [ "$(printf '%s\n' "${tag}" "${latest_tag}" | sort -V | tail -1)" = "${latest_tag}" ]; then
-              # classify the update: within the same major version, or a major version bump
+              # distinguish minor/patch updates from major version bumps,
+              # as the latter may involve breaking changes; compare only the
+              # major version ('v7' vs 'v8') by cutting at the first dot
               if [ "${tag%%.*}" = "${latest_tag%%.*}" ]; then
                 update_type="update within same major version"
               else
@@ -171,7 +191,8 @@ jobs:
             fi
           done < <("${RUNNER_TEMP}/list-uses.sh" | grep -E '@[0-9a-f]{40}')
 
-          # strip trailing newlines, so the sections don't end with a blank line
+          # each entry collected above ended with a newline; remove that last
+          # one, so the report section below does not end with a blank line
           newer=${newer%$'\n'}
           mismatches=${mismatches%$'\n'}
           skipped=${skipped%$'\n'}
@@ -209,7 +230,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "No updates needed."
-          # the search is fuzzy, so select the issue with exactly this title
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
             --json number,title \
             --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
@@ -224,7 +247,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # the search is fuzzy, so select the issue with exactly this title
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
             --json number,title \
             --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
