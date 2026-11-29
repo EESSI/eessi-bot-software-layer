@@ -213,7 +213,19 @@ jobs:
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
             --json number,title \
             --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
-          body="# Update report $(date -u +%Y-%m-%d)"$'\n'$'\n'"$(cat "${REPORT}")"
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          # NOTE see here-document remarks in the pinning check step above
+          body=$(cat <<EOF
+          # Update report $(date -u +%Y-%m-%d)
+
+          $(cat "${REPORT}")
+
+          ---
+
+          Please also check the [dependency graph](${repo_url}/network/dependencies)
+          for dependencies not covered by this report.
+          EOF
+          )
           if [ -n "${issue_number}" ]; then
             gh issue comment "${issue_number}" --body "${body}"
           else
