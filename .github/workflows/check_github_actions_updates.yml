@@ -1,6 +1,6 @@
-# NOTE this workflow only reports available updates via a GitHub issue;
-# alternatively, Dependabot or Renovate could replace these checks entirely,
-# opening PRs for updates and security fixes
+# NOTE this workflow only reports via a GitHub issue; Dependabot or Renovate
+# could take over the newer-releases check (opening PRs instead), but the
+# pinning and SHA/tag consistency checks would still be needed
 name: Check need for GitHub Actions updates
 
 on:
