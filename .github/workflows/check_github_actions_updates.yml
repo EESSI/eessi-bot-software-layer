@@ -149,10 +149,12 @@ jobs:
             #   refs/tags/vX.Y.Z^{}  -> the commit it points to ("peeled")
             # for lightweight tags both entries are the commit; so prefer the
             # peeled entry when present and fall back to the plain ref
-            tagged_sha=$(awk -v ref="refs/tags/${tag}" '
-              $2 == ref "^{}" { peeled = $1 }
-              $2 == ref       { plain = $1 }
-              END { print (peeled != "" ? peeled : plain) }' <<<"${tags}")
+            tagged_sha=$(
+              awk -v ref="refs/tags/${tag}" '
+                $2 == ref "^{}" { peeled = $1 }
+                $2 == ref       { plain = $1 }
+                END { print (peeled != "" ? peeled : plain) }
+              ' <<<"${tags}")
             if [ -z "${tagged_sha}" ]; then
               skip "\`${action}\`: tag ${tag} not found"
               continue
@@ -167,9 +169,10 @@ jobs:
             # v7.10.0 > v7.9.0, unlike a plain sort); pre-release tags such
             # as v2.0.0-rc.1 and floating tags such as v4 or v4.2 do not
             # match the pattern and are thus ignored
-            latest_tag=$(awk '{print $2}' <<<"${tags}" \
-              | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
-              | sort -V | tail -1)
+            latest_tag=$(
+              awk '{print $2}' <<<"${tags}" \
+                | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
+                | sort -V | tail -1)
             if [ -z "${latest_tag}" ]; then
               skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
               continue
