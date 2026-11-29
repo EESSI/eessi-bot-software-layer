@@ -9,10 +9,6 @@ on:
     - cron: '0 7 * * 1'
   # allow manual triggering
   workflow_dispatch:
-  # test changes to this workflow in their PR
-  pull_request:
-    paths:
-      - .github/workflows/check_github_actions_updates.yml
 
 permissions:
   contents: read
