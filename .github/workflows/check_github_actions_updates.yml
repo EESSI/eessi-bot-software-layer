@@ -1,0 +1,197 @@
+# NOTE this workflow only reports available updates via a GitHub issue;
+# alternatively, Dependabot or Renovate could replace these checks entirely,
+# opening PRs for updates and security fixes
+name: Check need for GitHub Actions updates
+
+on:
+  # run once per week (Mondays, 07:00 UTC)
+  schedule:
+    - cron: '0 7 * * 1'
+  # allow manual triggering
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that all actions are pinned to a specific SHA
+        id: pinning-check
+        env:
+          REPORT: ${{ github.workspace }}/update_report.md
+        run: |
+          : > "$REPORT"
+          findings=""
+          while IFS= read -r uses_line; do
+            # extract owner/repo and reference from lines like:
+            #   uses: actions/checkout@<ref>
+            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|')
+            reference=$(echo "${uses_line}" | sed -E 's|.*uses: *[^ ]+@([^ ]+).*|\1|')
+            if [ -z "${action}" ] || [ -z "${reference}" ]; then
+              echo "WARNING: could not parse '${uses_line}', skipping"
+              continue
+            fi
+            # only references that are not a 40-character SHA are a problem
+            if ! echo "${reference}" | grep -qE '^[0-9a-f]{40}$'; then
+              findings+="- \`${action}\` is referenced via mutable \`${reference}\`,"
+              findings+=" not pinned to a specific SHA"$'\n'
+            fi
+          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ | sort -u)
+          if [ -n "${findings}" ]; then
+            # NOTE on the here-documents below:
+            # - keep their content and the closing 'EOF' at this block's base
+            #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
+            #   Indenting further adds spaces to the report or breaks the heredoc.
+            # - use '~~~' for code fences, not backticks: in an unquoted heredoc
+            #   backticks are command substitution.
+            {
+              cat <<EOF
+
+          ### actions not pinned to a specific SHA
+
+          ${findings}
+          EOF
+            } >> "$REPORT"
+            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check if pinned SHAs match the version tag in the comment
+        id: consistency-check
+        env:
+          REPORT: ${{ github.workspace }}/update_report.md
+        run: |
+          findings=""
+          while IFS= read -r uses_line; do
+            # extract owner/repo, SHA and version from lines like:
+            #   uses: actions/checkout@<sha> # vX.Y.Z
+            # (paths like github/codeql-action/upload-sarif are reduced to owner/repo)
+            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|' | cut -d'/' -f1,2)
+            pinned_sha=$(echo "${uses_line}" | sed -E 's|.*@([0-9a-f]{40}).*|\1|')
+            tag=$(echo "${uses_line}" | sed -E 's|.*# *(v[0-9][^ ]*).*|\1|')
+            if [ -z "${action}" ] || [ -z "${pinned_sha}" ] || [ -z "${tag}" ]; then
+              echo "WARNING: could not parse '${uses_line}', skipping"
+              continue
+            fi
+            # resolve the commit the tag points to (peel annotated tags);
+            # prefer the peeled (^{}) entry, fall back to the plain tag ref
+            tagged_sha=$(git ls-remote --tags "https://github.com/${action}.git" \
+              "refs/tags/${tag}^{}" "refs/tags/${tag}" \
+              | awk '{print $1}' | tail -1)
+            if [ -z "${tagged_sha}" ]; then
+              echo "WARNING: could not resolve ${action}@${tag}, skipping"
+              continue
+            fi
+            if [ "${pinned_sha}" != "${tagged_sha}" ]; then
+              findings+="- \`${action}\`: pinned SHA (${pinned_sha})"
+              findings+=" differs from commit tagged ${tag} (${tagged_sha})"$'\n'
+            fi
+          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ \
+            | grep -E "@[0-9a-f]{40} #" | sort -u)
+          if [ -n "${findings}" ]; then
+            # NOTE see here-document remarks in the pinning check step above
+            {
+              cat <<EOF
+
+          ### pinned SHAs differ from version tag in comment
+
+          ${findings}
+          EOF
+            } >> "$REPORT"
+            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check if newer versions of the actions are available
+        id: newer-versions-check
+        env:
+          REPORT: ${{ github.workspace }}/update_report.md
+        run: |
+          findings=""
+          while IFS= read -r uses_line; do
+            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|' | cut -d'/' -f1,2)
+            used_tag=$(echo "${uses_line}" | sed -E 's|.*# *(v[0-9][^ ]*).*|\1|')
+            if [ -z "${action}" ] || [ -z "${used_tag}" ]; then
+              echo "WARNING: could not parse '${uses_line}', skipping"
+              continue
+            fi
+            # determine the latest stable release tag (vX.Y.Z, no pre-release
+            # suffixes like rc, beta, etc.)
+            latest_tag=$(git ls-remote --tags "https://github.com/${action}.git" \
+              'refs/tags/v*' \
+              | awk '{print $2}' | sed 's|refs/tags/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            if [ -z "${latest_tag}" ]; then
+              echo "WARNING: could not determine latest tag for ${action}, skipping"
+              continue
+            fi
+            if [ "${used_tag}" != "${latest_tag}" ]; then
+              # classify the update: within the same major version, or a major version bump
+              tag_major=$(echo "${used_tag}" | cut -d'.' -f1)
+              latest_major=$(echo "${latest_tag}" | cut -d'.' -f1)
+              if [ "${tag_major}" = "${latest_major}" ]; then
+                update_type="update within same major version"
+              else
+                update_type="major version bump"
+              fi
+              findings+="- \`${action}\`: pinned ${used_tag}, latest is ${latest_tag} (${update_type})"$'\n'
+            fi
+          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ \
+            | grep -E "@[0-9a-f]{40} #" | sort -u)
+          if [ -n "${findings}" ]; then
+            # NOTE see here-document remarks in the pinning check step
+            {
+              cat <<EOF
+
+          ### newer versions of actions available
+
+          ${findings}
+          EOF
+            } >> "$REPORT"
+            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Add report to workflow run summary
+        env:
+          REPORT: ${{ github.workspace }}/update_report.md
+        run: |
+          # shows the report (if any) on the workflow run page
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close issue if all checks passed
+        if: steps.pinning-check.outputs.updates_found != 'true' &&
+            steps.consistency-check.outputs.updates_found != 'true' &&
+            steps.newer-versions-check.outputs.updates_found != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: "GitHub Actions updates available (automated weekly check)"
+        run: |
+          echo "No updates needed."
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number --jq '.[0].number')
+          if [ -n "${issue_number}" ]; then
+            gh issue close "${issue_number}" \
+              --comment "All checks passed, closing this issue."
+          fi
+
+      - name: Create or update issue with report
+        if: steps.pinning-check.outputs.updates_found == 'true' ||
+            steps.consistency-check.outputs.updates_found == 'true' ||
+            steps.newer-versions-check.outputs.updates_found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: "GitHub Actions updates available (automated weekly check)"
+          REPORT: ${{ github.workspace }}/update_report.md
+        run: |
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number --jq '.[0].number')
+          body="# Update report $(date -u +%Y-%m-%d)"$'\n'$'\n'"$(cat "${REPORT}")"
+          if [ -n "${issue_number}" ]; then
+            gh issue comment "${issue_number}" --body "${body}"
+          else
+            gh issue create --title "${TITLE}" --body "${body}"
+          fi
