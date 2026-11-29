@@ -17,15 +17,19 @@ permissions:
 jobs:
   check-updates:
     runs-on: ubuntu-latest
+    env:
+      REPORT: ${{ github.workspace }}/update_report.md
+      TITLE: "Smee client container updates available (automated weekly check)"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # nothing is pushed, so don't keep the token in .git/config
+          persist-credentials: false
 
       - name: Check npm packages in containers/ for updates and vulnerabilities
         id: npm-check
         working-directory: containers
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
           : > "$REPORT"
           # install exactly what's in the lockfile (as the container build does),
@@ -86,8 +90,6 @@ jobs:
 
       - name: Check pinned container base image for newer release
         id: base-image-check
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
           # -n: only print lines explicitly printed by the script
           # -E: extended regular expressions
@@ -113,8 +115,6 @@ jobs:
           fi
 
       - name: Add report to workflow run summary
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
           # shows the report (if any) on the workflow run page
           cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
@@ -124,11 +124,14 @@ jobs:
             steps.base-image-check.outputs.updates_found != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE: "Smee client container updates available (automated weekly check)"
         run: |
           echo "No updates needed."
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
-            --json number --jq '.[0].number')
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           if [ -n "${issue_number}" ]; then
             gh issue close "${issue_number}" \
               --comment "All checks passed, closing this issue."
@@ -139,11 +142,13 @@ jobs:
             steps.base-image-check.outputs.updates_found == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE: "Smee client container updates available (automated weekly check)"
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
-            --json number --jq '.[0].number')
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           body="# Update report $(date -u +%Y-%m-%d)"$'\n'$'\n'"$(cat "${REPORT}")"
           if [ -n "${issue_number}" ]; then
             gh issue comment "${issue_number}" --body "${body}"
