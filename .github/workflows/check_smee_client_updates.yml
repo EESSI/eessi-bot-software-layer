@@ -1,0 +1,106 @@
+name: Check for smee client container updates
+
+on:
+  # run once per week (Mondays, 06:00 UTC)
+  schedule:
+    - cron: '0 6 * * 1'
+  # allow manual triggering
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check npm packages in containers/ for updates and vulnerabilities
+        run: |
+          cd containers
+          FOUND=0
+          OUTDATED=$(npm outdated || true)
+          if [ -n "${OUTDATED}" ]; then
+            echo "### npm packages (containers/)" >> ../update_report.md
+            echo "**Outdated packages:**" >> ../update_report.md
+            echo '```' >> ../update_report.md
+            echo "${OUTDATED}" >> ../update_report.md
+            echo '```' >> ../update_report.md
+            FOUND=1
+          fi
+          AUDIT=$(npm audit --package-lock-only || true)
+          if echo "${AUDIT}" | grep -q "severity vulnerability"; then
+            echo "**Vulnerabilities:**" >> ../update_report.md
+            echo '```' >> ../update_report.md
+            echo "${AUDIT}" >> ../update_report.md
+            echo '```' >> ../update_report.md
+            FOUND=1
+          fi
+          if [ "${FOUND}" -eq 1 ]; then
+            echo "UPDATES_FOUND=1" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Check pinned GitHub Actions for newer releases
+        run: |
+          FOUND_UPDATE=0
+          while IFS= read -r uses_line; do
+            # extract owner/repo, SHA and version from lines like:
+            #   uses: actions/checkout@<sha> # vX.Y.Z
+            # (paths like github/codeql-action/upload-sarif are reduced to owner/repo)
+            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|' | cut -d'/' -f1,2)
+            pinned_sha=$(echo "${uses_line}" | sed -E 's|.*@([0-9a-f]{40}).*|\1|')
+            tag=$(echo "${uses_line}" | sed -E 's|.*# *(v[0-9][^ ]*).*|\1|')
+            if [ -z "${action}" ] || [ -z "${pinned_sha}" ] || [ -z "${tag}" ]; then
+              echo "WARNING: could not parse '${uses_line}', skipping"
+              continue
+            fi
+            # resolve the commit the tag points to (peel annotated tags);
+            # prefer the peeled (^{}) entry, fall back to the plain tag ref
+            latest_sha=$(git ls-remote --tags "https://github.com/${action}.git" "refs/tags/${tag}^{}" "refs/tags/${tag}" | awk '{print $1}' | tail -1)
+            if [ -z "${latest_sha}" ]; then
+              echo "WARNING: could not resolve ${action}@${tag}, skipping"
+              continue
+            fi
+            if [ "${pinned_sha}" != "${latest_sha}" ]; then
+              echo "- \`${action}\`: pinned SHA (${pinned_sha}) differs from commit tagged ${tag} (${latest_sha})" >> update_report.md
+              FOUND_UPDATE=1
+            fi
+          done < <(grep -rh "uses: " .github/workflows/ | grep -E "@[0-9a-f]{40} #" | sort -u)
+          if [ "${FOUND_UPDATE}" -eq 1 ]; then
+            echo "UPDATES_FOUND=1" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Check pinned container base image for newer release
+        run: |
+          PINNED_SHA=$(sed -nE 's|^FROM node@sha256:([0-9a-f]{64}).*|\1|p' containers/Dockerfile.smee-client | head -1)
+          LATEST_SHA=$(curl -s https://hub.docker.com/v2/repositories/library/node/tags/lts-alpine | python3 -c "import json,sys; print(json.load(sys.stdin)['digest'].split(':')[1])")
+          if [ "${PINNED_SHA}" != "${LATEST_SHA}" ]; then
+            {
+              echo "### container base image"
+              echo "- pinned base image (\`node@sha256:${PINNED_SHA}\`) differs from current \`node:lts-alpine\` (\`sha256:${LATEST_SHA}\`)"
+            } >> update_report.md
+            echo "UPDATES_FOUND=1" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Create or update issue with report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: "Smee client container updates available (automated weekly check)"
+        run: |
+          ISSUE_NUMBER=$(gh issue list --state open --search "${TITLE} in:title" --json number --jq '.[0].number')
+          if [ "${UPDATES_FOUND:-0}" != "1" ]; then
+            echo "No updates needed."
+            if [ -n "${ISSUE_NUMBER}" ]; then
+              gh issue close "${ISSUE_NUMBER}" --comment "All checks passed, closing this issue."
+            fi
+            exit 0
+          fi
+          BODY="# Update report $(date -u +%Y-%m-%d)"$'\n'$'\n'"$(cat update_report.md)"
+          if [ -n "${ISSUE_NUMBER}" ]; then
+            gh issue comment "${ISSUE_NUMBER}" --body "${BODY}"
+          else
+            gh issue create --title "${TITLE}" --body "${BODY}"
+          fi
