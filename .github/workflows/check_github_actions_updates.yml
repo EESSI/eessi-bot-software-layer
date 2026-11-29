@@ -27,46 +27,75 @@ jobs:
           # nothing is pushed, so don't keep the token in .git/config
           persist-credentials: false
 
-      - name: Prepare report file and helper script
+      - name: Prepare report file and helper library
         run: |
           # start with a fresh report file
           : > "${REPORT}"
-          # helper script shared by the check steps below
-          # NOTE quoted 'EOF': the script is written as-is, without expansion;
+          # shell library shared by the check steps below; they source it and
+          # use its functions, so common logic only exists once
+          # NOTE quoted 'EOF': the library is written as-is, without expansion;
           # see also the here-document remarks in the pinning check step
-          cat > "${RUNNER_TEMP}/list-uses.sh" <<'EOF'
-          #!/usr/bin/env bash
+          cat > "${RUNNER_TEMP}/uses.shlib" <<'EOF'
           # list all distinct 'uses:' lines in the workflows, normalized to
           #   uses: <action>@<ref>[ # <comment>]
           # - leading whitespace and list dashes ('- uses:') are removed, so
           #   identical references with different indentation are deduplicated
           # - local ('./...') and Docker ('docker://...') references are
           #   excluded, as they are not GitHub repositories
-          grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/ \
-            | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' \
-            | grep -vE '^uses: *(\./|docker://)' \
-            | sort -u
+          uses_list() {
+            grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/ \
+              | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' \
+              | grep -vE '^uses: *(\./|docker://)' \
+              | sort -u
+          }
+
+          # read normalized 'uses:' lines from stdin and print one line per
+          # input, with the following fields separated by '|':
+          #   <action>|<owner/repo>|<reference>|<pinned SHA>|<version tag>|<raw line>
+          # fields are empty if the corresponding part is absent; '<raw line>'
+          # is the unmodified input line, for use in messages
+          # ('|' as separator keeps empty fields intact when reading with
+          # IFS='|'; it does not occur in practice in 'uses:' lines)
+          uses_parse() {
+            local line action repo reference sha tag
+            while IFS= read -r line; do
+              # each sed call prints its result only when the line matches
+              action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${line}")
+              reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${line}")
+              sha=$(sed -nE 's|^uses: *[^ @]+@([0-9a-f]{40}).*|\1|p' <<<"${line}")
+              tag=$(sed -nE 's|.*# *(v[0-9][^ ]*).*|\1|p' <<<"${line}")
+              # reduce paths like github/codeql-action/upload-sarif to owner/repo
+              repo=$(cut -d'/' -f1,2 <<<"${action}")
+              printf '%s|%s|%s|%s|%s|%s\n' \
+                "${action}" "${repo}" "${reference}" "${sha}" "${tag}" "${line}"
+            done
+          }
+
+          # entries that cannot be checked are neither silently ignored nor
+          # treated as failures: log a warning (visible in the step log) and
+          # collect them in ${skipped}, so they show up in the report under
+          # 'Skipped'; sets the variable in the calling shell
+          uses_skip() {
+            echo "WARNING: $1, skipping"
+            skipped+="- $1"$'\n'
+          }
+
+          # each entry collected via uses_skip ends with a newline; remove the
+          # last one, so a report section does not end with a blank line
+          uses_trim() {
+              eval "${1}=\${${1}%\$'\\n'}"
+          }
           EOF
-          chmod +x "${RUNNER_TEMP}/list-uses.sh"
 
       - name: Check that all actions are pinned to a full commit SHA
         id: pinning-check
         run: |
+          source "${RUNNER_TEMP}/uses.shlib"
           findings=""
           skipped=""
-          # entries that cannot be checked are neither silently ignored nor
-          # treated as failures: log a warning (visible in the step log) and
-          # collect them, so they show up in the report under 'Skipped'
-          skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
-          while IFS= read -r uses_line; do
-            # extract action and reference from lines like:
-            #   uses: actions/checkout@<ref>
-            # the sed calls print their result only when the line matches;
-            # otherwise the variables stay empty, which is handled below
-            action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${uses_line}")
-            reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${uses_line}")
-            if [ -z "${action}" ] || [ -z "${reference}" ]; then
-              skip "\`${uses_line}\`: could not parse"
+          while IFS='|' read -r action repo reference pinned_sha tag uses_line; do
+            if [ -z "${action}" ]; then
+              uses_skip "\`${uses_line}\`: could not parse"
               continue
             fi
             # references like branch or tag names are mutable: what they point
@@ -76,12 +105,10 @@ jobs:
               findings+="- \`${action}\` is referenced via mutable \`${reference}\`,"
               findings+=" not pinned to a full commit SHA"$'\n'
             fi
-          done < <("${RUNNER_TEMP}/list-uses.sh")
+          done < <(uses_list | uses_parse)
 
-          # each entry collected above ended with a newline; remove that last
-          # one, so the report section below does not end with a blank line
-          findings=${findings%$'\n'}
-          skipped=${skipped%$'\n'}
+          uses_trim findings
+          uses_trim skipped
           # NOTE on the here-documents below:
           # - keep their content and the closing 'EOF' at this block's base
           #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
@@ -111,34 +138,24 @@ jobs:
       - name: Check pinned actions for newer releases and SHA/tag mismatches
         id: versions-check
         run: |
+          source "${RUNNER_TEMP}/uses.shlib"
           newer=""
           mismatches=""
           skipped=""
-          # entries that cannot be checked are neither silently ignored nor
-          # treated as failures: log a warning (visible in the step log) and
-          # collect them, so they show up in the report under 'Skipped'
-          skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
-          while IFS= read -r uses_line; do
-            # extract owner/repo, SHA and version from lines like:
-            #   uses: actions/checkout@<sha> # vX.Y.Z
-            # (paths like github/codeql-action/upload-sarif are reduced to owner/repo)
-            action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${uses_line}" | cut -d'/' -f1,2)
-            pinned_sha=$(sed -nE 's|^uses: *[^ @]+@([0-9a-f]{40}).*|\1|p' <<<"${uses_line}")
-            tag=$(sed -nE 's|.*# *(v[0-9][^ ]*).*|\1|p' <<<"${uses_line}")
-            if [ -z "${action}" ] || [ -z "${pinned_sha}" ]; then
-              skip "\`${uses_line}\`: could not parse"
-              continue
-            fi
+          while IFS='|' read -r action repo reference pinned_sha tag uses_line; do
+            # only entries pinned to a SHA can be checked here; anything else
+            # is reported by the pinning check step above
+            [ -z "${pinned_sha}" ] && continue
             if [ -z "${tag}" ]; then
-              skip "\`${action}\`: no version comment (\`# vX.Y.Z\`) after the SHA"
+              uses_skip "\`${action}\`: no version comment (\`# vX.Y.Z\`) after the SHA"
               continue
             fi
 
             # fetch all tags of the action in one go; the result is reused for
             # both the SHA/tag check and the release check below (avoids a
             # second network round-trip per action)
-            if ! tags=$(git ls-remote --tags "https://github.com/${action}.git"); then
-              skip "\`${action}\`: could not list tags"
+            if ! tags=$(git ls-remote --tags "https://github.com/${repo}.git"); then
+              uses_skip "\`${action}\`: could not list tags"
               continue
             fi
 
@@ -149,14 +166,12 @@ jobs:
             #   refs/tags/vX.Y.Z^{}  -> the commit it points to ("peeled")
             # for lightweight tags both entries are the commit; so prefer the
             # peeled entry when present and fall back to the plain ref
-            tagged_sha=$(
-              awk -v ref="refs/tags/${tag}" '
-                $2 == ref "^{}" { peeled = $1 }
-                $2 == ref       { plain = $1 }
-                END { print (peeled != "" ? peeled : plain) }
-              ' <<<"${tags}")
+            tagged_sha=$(awk -v ref="refs/tags/${tag}" '
+              $2 == ref "^{}" { peeled = $1 }
+              $2 == ref       { plain = $1 }
+              END { print (peeled != "" ? peeled : plain) }' <<<"${tags}")
             if [ -z "${tagged_sha}" ]; then
-              skip "\`${action}\`: tag ${tag} not found"
+              uses_skip "\`${action}\`: tag ${tag} not found"
               continue
             fi
             if [ "${pinned_sha}" != "${tagged_sha}" ]; then
@@ -169,12 +184,11 @@ jobs:
             # v7.10.0 > v7.9.0, unlike a plain sort); pre-release tags such
             # as v2.0.0-rc.1 and floating tags such as v4 or v4.2 do not
             # match the pattern and are thus ignored
-            latest_tag=$(
-              awk '{print $2}' <<<"${tags}" \
-                | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
-                | sort -V | tail -1)
+            latest_tag=$(awk '{print $2}' <<<"${tags}" \
+              | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
+              | sort -V | tail -1)
             if [ -z "${latest_tag}" ]; then
-              skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
+              uses_skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
               continue
             fi
             # report only if the latest tag is really newer than the pinned
@@ -192,13 +206,11 @@ jobs:
               fi
               newer+="- \`${action}\`: pinned ${tag}, latest is ${latest_tag} (${update_type})"$'\n'
             fi
-          done < <("${RUNNER_TEMP}/list-uses.sh" | grep -E '@[0-9a-f]{40}')
+          done < <(uses_list | uses_parse)
 
-          # each entry collected above ended with a newline; remove that last
-          # one, so the report section below does not end with a blank line
-          newer=${newer%$'\n'}
-          mismatches=${mismatches%$'\n'}
-          skipped=${skipped%$'\n'}
+          uses_trim newer
+          uses_trim mismatches
+          uses_trim skipped
           # NOTE see here-document remarks in the pinning check step
           cat <<EOF >> "${REPORT}"
 
