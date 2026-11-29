@@ -17,178 +17,217 @@ permissions:
 jobs:
   check-updates:
     runs-on: ubuntu-latest
+    env:
+      REPORT: ${{ github.workspace }}/update_report.md
+      TITLE: "GitHub Actions updates available (automated weekly check)"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # nothing is pushed, so don't keep the token in .git/config
+          persist-credentials: false
 
-      - name: Check that all actions are pinned to a specific SHA
-        id: pinning-check
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
+      - name: Prepare report file and helper script
         run: |
-          : > "$REPORT"
+          # start with a fresh report file
+          : > "${REPORT}"
+          # helper script shared by the check steps below
+          # NOTE quoted 'EOF': the script is written as-is, without expansion;
+          # see also the here-document remarks in the pinning check step
+          cat > "${RUNNER_TEMP}/list-uses.sh" <<'EOF'
+          #!/usr/bin/env bash
+          # list all distinct 'uses:' lines in the workflows, normalized to
+          #   uses: <action>@<ref>[ # <comment>]
+          # - leading whitespace and list dashes ('- uses:') are removed, so
+          #   identical references with different indentation are deduplicated
+          # - local ('./...') and Docker ('docker://...') references are
+          #   excluded, as they are not GitHub repositories
+          grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/ \
+            | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' \
+            | grep -vE '^uses: *(\./|docker://)' \
+            | sort -u
+          EOF
+          chmod +x "${RUNNER_TEMP}/list-uses.sh"
+
+      - name: Check that all actions are pinned to a full commit SHA
+        id: pinning-check
+        run: |
           findings=""
+          skipped=""
+          # log a warning and remember the entry for the report
+          skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
           while IFS= read -r uses_line; do
-            # extract owner/repo and reference from lines like:
+            # extract action and reference from lines like:
             #   uses: actions/checkout@<ref>
-            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|')
-            reference=$(echo "${uses_line}" | sed -E 's|.*uses: *[^ ]+@([^ ]+).*|\1|')
+            # ('sed -n ... p' prints nothing if the line doesn't match)
+            action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${uses_line}")
+            reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${uses_line}")
             if [ -z "${action}" ] || [ -z "${reference}" ]; then
-              echo "WARNING: could not parse '${uses_line}', skipping"
+              skip "\`${uses_line}\`: could not parse"
               continue
             fi
-            # only references that are not a 40-character SHA are a problem
-            if ! echo "${reference}" | grep -qE '^[0-9a-f]{40}$'; then
+            # only references that are not a full 40-character SHA are a problem
+            if ! grep -qE '^[0-9a-f]{40}$' <<<"${reference}"; then
               findings+="- \`${action}\` is referenced via mutable \`${reference}\`,"
-              findings+=" not pinned to a specific SHA"$'\n'
+              findings+=" not pinned to a full commit SHA"$'\n'
             fi
-          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ | sort -u)
-          if [ -n "${findings}" ]; then
-            # NOTE on the here-documents below:
-            # - keep their content and the closing 'EOF' at this block's base
-            #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
-            #   Indenting further adds spaces to the report or breaks the heredoc.
-            # - use '~~~' for code fences, not backticks: in an unquoted heredoc
-            #   backticks are command substitution.
-            {
-              cat <<EOF
+          done < <("${RUNNER_TEMP}/list-uses.sh")
 
-          ### actions not pinned to a specific SHA
+          # strip trailing newlines, so the sections don't end with a blank line
+          findings=${findings%$'\n'}
+          skipped=${skipped%$'\n'}
+          # NOTE on the here-documents below:
+          # - keep their content and the closing 'EOF' at this block's base
+          #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
+          #   Indenting further adds spaces to the report or breaks the heredoc.
+          # - use '~~~' for code fences, not backticks: in an unquoted heredoc
+          #   backticks are command substitution (backticks inside expanded
+          #   variables are fine).
+          # - every block starts with an empty line, so it is separated from
+          #   whatever was written before.
+          cat <<EOF >> "${REPORT}"
 
-          ${findings}
+          ### Pinning of GitHub Actions to full commit SHAs
+
+          **Not pinned to a full commit SHA:**
+
+          ${findings:-none}
+
+          **Skipped (could not check):**
+
+          ${skipped:-none}
           EOF
-            } >> "$REPORT"
-            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+
+          if [ -n "${findings}" ] || [ -n "${skipped}" ]; then
+            echo "needs_attention=true" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Check if pinned SHAs match the version tag in the comment
-        id: consistency-check
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
+      - name: Check pinned actions for newer releases and SHA/tag mismatches
+        id: versions-check
         run: |
-          findings=""
+          newer=""
+          mismatches=""
+          skipped=""
+          # log a warning and remember the entry for the report
+          skip() { echo "WARNING: $1, skipping"; skipped+="- $1"$'\n'; }
           while IFS= read -r uses_line; do
             # extract owner/repo, SHA and version from lines like:
             #   uses: actions/checkout@<sha> # vX.Y.Z
             # (paths like github/codeql-action/upload-sarif are reduced to owner/repo)
-            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|' | cut -d'/' -f1,2)
-            pinned_sha=$(echo "${uses_line}" | sed -E 's|.*@([0-9a-f]{40}).*|\1|')
-            tag=$(echo "${uses_line}" | sed -E 's|.*# *(v[0-9][^ ]*).*|\1|')
-            if [ -z "${action}" ] || [ -z "${pinned_sha}" ] || [ -z "${tag}" ]; then
-              echo "WARNING: could not parse '${uses_line}', skipping"
+            action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${uses_line}" | cut -d'/' -f1,2)
+            pinned_sha=$(sed -nE 's|^uses: *[^ @]+@([0-9a-f]{40}).*|\1|p' <<<"${uses_line}")
+            tag=$(sed -nE 's|.*# *(v[0-9][^ ]*).*|\1|p' <<<"${uses_line}")
+            if [ -z "${action}" ] || [ -z "${pinned_sha}" ]; then
+              skip "\`${uses_line}\`: could not parse"
               continue
             fi
-            # resolve the commit the tag points to (peel annotated tags);
-            # prefer the peeled (^{}) entry, fall back to the plain tag ref
-            tagged_sha=$(git ls-remote --tags "https://github.com/${action}.git" \
-              "refs/tags/${tag}^{}" "refs/tags/${tag}" \
-              | awk '{print $1}' | tail -1)
+            if [ -z "${tag}" ]; then
+              skip "\`${action}\`: no version comment (\`# vX.Y.Z\`) after the SHA"
+              continue
+            fi
+
+            # get all tags of the action, including peeled (^{}) entries of
+            # annotated tags; one request per action for both checks below
+            if ! tags=$(git ls-remote --tags "https://github.com/${action}.git"); then
+              skip "\`${action}\`: could not list tags"
+              continue
+            fi
+
+            # SHA/tag check: commit the pinned tag points to; prefer the peeled
+            # (^{}) entry (annotated tag), fall back to the plain ref (lightweight tag)
+            tagged_sha=$(awk -v ref="refs/tags/${tag}" '
+              $2 == ref "^{}" { peeled = $1 }
+              $2 == ref       { plain = $1 }
+              END { print (peeled != "" ? peeled : plain) }' <<<"${tags}")
             if [ -z "${tagged_sha}" ]; then
-              echo "WARNING: could not resolve ${action}@${tag}, skipping"
+              skip "\`${action}\`: tag ${tag} not found"
               continue
             fi
             if [ "${pinned_sha}" != "${tagged_sha}" ]; then
-              findings+="- \`${action}\`: pinned SHA (${pinned_sha})"
-              findings+=" differs from commit tagged ${tag} (${tagged_sha})"$'\n'
+              mismatches+="- \`${action}\`: pinned SHA (${pinned_sha})"
+              mismatches+=" differs from commit tagged ${tag} (${tagged_sha})"$'\n'
             fi
-          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ \
-            | grep -E "@[0-9a-f]{40} #" | sort -u)
-          if [ -n "${findings}" ]; then
-            # NOTE see here-document remarks in the pinning check step above
-            {
-              cat <<EOF
 
-          ### pinned SHAs differ from version tag in comment
-
-          ${findings}
-          EOF
-            } >> "$REPORT"
-            echo "updates_found=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Check if newer versions of the actions are available
-        id: newer-versions-check
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
-        run: |
-          findings=""
-          while IFS= read -r uses_line; do
-            action=$(echo "${uses_line}" | sed -E 's|.*uses: *([^ ]+)@.*|\1|' | cut -d'/' -f1,2)
-            used_tag=$(echo "${uses_line}" | sed -E 's|.*# *(v[0-9][^ ]*).*|\1|')
-            if [ -z "${action}" ] || [ -z "${used_tag}" ]; then
-              echo "WARNING: could not parse '${uses_line}', skipping"
-              continue
-            fi
-            # determine the latest stable release tag (vX.Y.Z, no pre-release
-            # suffixes like rc, beta, etc.)
-            latest_tag=$(git ls-remote --tags "https://github.com/${action}.git" \
-              'refs/tags/v*' \
-              | awk '{print $2}' | sed 's|refs/tags/||' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            # release check: latest stable release = highest vX.Y.Z tag;
+            # pre-releases (v2.0.0-rc.1) and floating tags (v4, v4.2) are ignored
+            latest_tag=$(awk '{print $2}' <<<"${tags}" \
+              | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
+              | sort -V | tail -1)
             if [ -z "${latest_tag}" ]; then
-              echo "WARNING: could not determine latest tag for ${action}, skipping"
+              skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
               continue
             fi
-            if [ "${used_tag}" != "${latest_tag}" ]; then
+            # only report if the latest tag is actually newer (version order,
+            # not just different, e.g. when a pre-release is pinned)
+            if [ "${latest_tag}" != "${tag}" ] \
+               && [ "$(printf '%s\n' "${tag}" "${latest_tag}" | sort -V | tail -1)" = "${latest_tag}" ]; then
               # classify the update: within the same major version, or a major version bump
-              tag_major=$(echo "${used_tag}" | cut -d'.' -f1)
-              latest_major=$(echo "${latest_tag}" | cut -d'.' -f1)
-              if [ "${tag_major}" = "${latest_major}" ]; then
+              if [ "${tag%%.*}" = "${latest_tag%%.*}" ]; then
                 update_type="update within same major version"
               else
                 update_type="major version bump"
               fi
-              findings+="- \`${action}\`: pinned ${used_tag}, latest is ${latest_tag} (${update_type})"$'\n'
+              newer+="- \`${action}\`: pinned ${tag}, latest is ${latest_tag} (${update_type})"$'\n'
             fi
-          done < <(grep -rhE "^[[:space:]]*uses:" .github/workflows/ \
-            | grep -E "@[0-9a-f]{40} #" | sort -u)
-          if [ -n "${findings}" ]; then
-            # NOTE see here-document remarks in the pinning check step
-            {
-              cat <<EOF
+          done < <("${RUNNER_TEMP}/list-uses.sh" | grep -E '@[0-9a-f]{40}')
 
-          ### newer versions of actions available
+          # strip trailing newlines, so the sections don't end with a blank line
+          newer=${newer%$'\n'}
+          mismatches=${mismatches%$'\n'}
+          skipped=${skipped%$'\n'}
+          # NOTE see here-document remarks in the pinning check step
+          cat <<EOF >> "${REPORT}"
 
-          ${findings}
+          ### Pinned GitHub Actions: newer releases and SHA/tag mismatches
+
+          **Newer releases available:**
+
+          ${newer:-none}
+
+          **Pinned SHA differs from version tag:**
+
+          ${mismatches:-none}
+
+          **Skipped (could not check):**
+
+          ${skipped:-none}
           EOF
-            } >> "$REPORT"
-            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+
+          if [ -n "${newer}" ] || [ -n "${mismatches}" ] || [ -n "${skipped}" ]; then
+            echo "needs_attention=true" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Add report to workflow run summary
-        env:
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
-          # shows the report (if any) on the workflow run page
-          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          # shows the report on the workflow run page
+          cat "${REPORT}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Close issue if all checks passed
-        if: steps.pinning-check.outputs.updates_found != 'true' &&
-            steps.consistency-check.outputs.updates_found != 'true' &&
-            steps.newer-versions-check.outputs.updates_found != 'true'
+        if: steps.pinning-check.outputs.needs_attention != 'true' &&
+            steps.versions-check.outputs.needs_attention != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE: "GitHub Actions updates available (automated weekly check)"
         run: |
           echo "No updates needed."
+          # the search is fuzzy, so select the issue with exactly this title
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
-            --json number --jq '.[0].number')
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           if [ -n "${issue_number}" ]; then
             gh issue close "${issue_number}" \
               --comment "All checks passed, closing this issue."
           fi
 
       - name: Create or update issue with report
-        if: steps.pinning-check.outputs.updates_found == 'true' ||
-            steps.consistency-check.outputs.updates_found == 'true' ||
-            steps.newer-versions-check.outputs.updates_found == 'true'
+        if: steps.pinning-check.outputs.needs_attention == 'true' ||
+            steps.versions-check.outputs.needs_attention == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE: "GitHub Actions updates available (automated weekly check)"
-          REPORT: ${{ github.workspace }}/update_report.md
         run: |
+          # the search is fuzzy, so select the issue with exactly this title
           issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
-            --json number --jq '.[0].number')
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           body="# Update report $(date -u +%Y-%m-%d)"$'\n'$'\n'"$(cat "${REPORT}")"
           if [ -n "${issue_number}" ]; then
             gh issue comment "${issue_number}" --body "${body}"
