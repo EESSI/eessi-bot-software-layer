@@ -9,10 +9,6 @@ on:
     - cron: '0 6 * * 1'
   # allow manual triggering
   workflow_dispatch:
-  # test changes to this workflow in their PR
-  pull_request:
-    paths:
-      - .github/workflows/check_smee_client_updates.yml
 
 permissions:
   contents: read
