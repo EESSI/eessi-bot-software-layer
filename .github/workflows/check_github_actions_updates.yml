@@ -9,6 +9,10 @@ on:
     - cron: '0 7 * * 1'
   # allow manual triggering
   workflow_dispatch:
+  # test changes to this workflow in their PR
+  pull_request:
+    paths:
+      - .github/workflows/check_github_actions_updates.yml
 
 permissions:
   contents: read
@@ -27,70 +31,15 @@ jobs:
           # nothing is pushed, so don't keep the token in .git/config
           persist-credentials: false
 
-      - name: Prepare report file and helper library
+      - name: Prepare report file
         run: |
           # start with a fresh report file
           : > "${REPORT}"
-          # shell library shared by the check steps below; they source it and
-          # use its functions, so common logic only exists once
-          # NOTE quoted 'EOF': the library is written as-is, without expansion;
-          # see also the here-document remarks in the pinning check step
-          cat > "${RUNNER_TEMP}/uses.shlib" <<'EOF'
-          # list all distinct 'uses:' lines in the workflows, normalized to
-          #   uses: <action>@<ref>[ # <comment>]
-          # - leading whitespace and list dashes ('- uses:') are removed, so
-          #   identical references with different indentation are deduplicated
-          # - local ('./...') and Docker ('docker://...') references are
-          #   excluded, as they are not GitHub repositories
-          uses_list() {
-            grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/ \
-              | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' \
-              | grep -vE '^uses: *(\./|docker://)' \
-              | sort -u
-          }
-
-          # read normalized 'uses:' lines from stdin and print one line per
-          # input, with the following fields separated by '|':
-          #   <action>|<owner/repo>|<reference>|<pinned SHA>|<version tag>|<raw line>
-          # fields are empty if the corresponding part is absent; '<raw line>'
-          # is the unmodified input line, for use in messages
-          # ('|' as separator keeps empty fields intact when reading with
-          # IFS='|'; it does not occur in practice in 'uses:' lines)
-          uses_parse() {
-            local line action repo reference sha tag
-            while IFS= read -r line; do
-              # each sed call prints its result only when the line matches
-              action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${line}")
-              reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${line}")
-              sha=$(sed -nE 's|^uses: *[^ @]+@([0-9a-f]{40}).*|\1|p' <<<"${line}")
-              tag=$(sed -nE 's|.*# *(v[0-9][^ ]*).*|\1|p' <<<"${line}")
-              # reduce paths like github/codeql-action/upload-sarif to owner/repo
-              repo=$(cut -d'/' -f1,2 <<<"${action}")
-              printf '%s|%s|%s|%s|%s|%s\n' \
-                "${action}" "${repo}" "${reference}" "${sha}" "${tag}" "${line}"
-            done
-          }
-
-          # entries that cannot be checked are neither silently ignored nor
-          # treated as failures: log a warning (visible in the step log) and
-          # collect them in ${skipped}, so they show up in the report under
-          # 'Skipped'; sets the variable in the calling shell
-          uses_skip() {
-            echo "WARNING: $1, skipping"
-            skipped+="- $1"$'\n'
-          }
-
-          # each entry collected via uses_skip ends with a newline; remove the
-          # last one, so a report section does not end with a blank line
-          uses_trim() {
-              eval "${1}=\${${1}%\$'\\n'}"
-          }
-          EOF
 
       - name: Check that all actions are pinned to a full commit SHA
         id: pinning-check
         run: |
-          source "${RUNNER_TEMP}/uses.shlib"
+          source .github/scripts/check_github_actions_updates.shlib
           findings=""
           skipped=""
           while IFS='|' read -r action repo reference pinned_sha tag uses_line; do
@@ -138,7 +87,7 @@ jobs:
       - name: Check pinned actions for newer releases and SHA/tag mismatches
         id: versions-check
         run: |
-          source "${RUNNER_TEMP}/uses.shlib"
+          source .github/scripts/check_github_actions_updates.shlib
           newer=""
           mismatches=""
           skipped=""
