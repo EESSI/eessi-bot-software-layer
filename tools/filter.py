@@ -70,7 +70,11 @@ DUPLICATE_FILTER_COMPONENT = (
 
 # components that are not action filters (they specify arguments to build jobs
 # or job submission rather than limiting the context in which a command applies)
-NON_ACTION_FILTERS = [FILTER_COMPONENT_EXPORT, FILTER_COMPONENT_JOB_ENV_VARS, FILTER_COMPONENT_SUBMIT_ARGS]
+NON_ACTION_FILTERS = [FILTER_COMPONENT_EXPORT,
+                      FILTER_COMPONENT_JOB_ENV_VARS,
+                      FILTER_COMPONENT_JOBID,
+                      FILTER_COMPONENT_SUBMIT_ARGS
+                      ]
 
 Filter = namedtuple('Filter', ('component', 'value'))
 
