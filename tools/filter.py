@@ -466,18 +466,21 @@ class EESSIBotActionFilter:
                 return False
 
             if component in context:
-                # check if all values for the filter are identical to the value
-                #   of the component in the context
+                # check if the value of the filter is identical to the value of
+                #   the component in the context
                 context_value = context[component]
-                for filter_value in filter_values:
-                    # TODO should we support both pattern matching and exact matching via the configuration?
-                    if not self.check_filter_for_component(component, filter_value, context_value):
-                        msg = f"{fn}(): filter value '{filter_value}'"
-                        msg += f" does not match context value '{context_value}'"
-                        msg += f" for component '{component}';"
-                        msg += " check_filters returns False"
-                        log(msg)
-                        return False
+                # note: add_filter() rejects duplicate action filter components,
+                #   and components without a filter value are handled above, so
+                #   filter_values is guaranteed to hold exactly one value here
+                filter_value = filter_values[0]
+                # TODO should we support both pattern matching and exact matching via the configuration?
+                if not self.check_filter_for_component(component, filter_value, context_value):
+                    msg = f"{fn}(): filter value '{filter_value}'"
+                    msg += f" does not match context value '{context_value}'"
+                    msg += f" for component '{component}';"
+                    msg += " check_filters returns False"
+                    log(msg)
+                    return False
             else:
                 # missing required component in context, could lead to unexpected behavior
                 msg = f"{fn}(): missing required component '{component}' in context; check_filters returns False"
