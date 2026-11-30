@@ -9,6 +9,10 @@ on:
     - cron: '0 7 * * 1'
   # allow manual triggering
   workflow_dispatch:
+  # temporary addition to trigger workflow before it gets merged into develop
+  pull_request:
+    paths:
+      - .github/workflows/check_github_actions_updates.yml
 
 permissions:
   contents: read
