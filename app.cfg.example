@@ -408,10 +408,19 @@ signing =
 # CPU and one specific type of GPU) should be allocated.
 # Below is an example configuration for a system that contains 4 types of nodes: zen2 CPU nodes, zen4 CPU nodes,
 # GPU nodes with an icelake CPU and A100 GPU, GPU nodes with a zen4 CPU and an H100 GPU.
-# The 'on:' argument to the bot build command determines which node type will be allocated for the build job,
-# e.g. 'bot:build on:arch=zen4,accel=nvidia/cc90 for:...' will match the gpu_h100 node type below.
+# The 'on:' argument to the bot build command specifies the node type that will be allocated for the
+# build job, via its CPU architecture ('arch') and, if applicable, its accelerator ('accel'), e.g.
+# 'bot:build repo:REPO_ID instance:INSTANCE on:arch=x86_64/amd/zen4,accel=nvidia/cc90 for:...'
+# will match the gpu_h100 node type below (assuming INSTANCE is the name of this bot instance and
+# REPO_ID is one of the repository targets configured for that node type).
 # If no 'on:' argument is passed to the build command, the 'for:' argument is used instead,
-# e.g. 'bot:build for:arch=icelake,accel=nvidia/cc80' will match the gpu_a100 node type below.
+# e.g. 'bot:build repo:REPO_ID instance:INSTANCE for:arch=x86_64/intel/icelake,accel=nvidia/cc80'
+# will match the gpu_a100 node type below.
+#
+# NOTE the action filters in a bot build command must specify all three components 'arch', 'instance'
+# and 'repository'; if any of them is missing, no jobs are prepared. Also, filter values must match the
+# corresponding context values exactly (i.e., no regular expressions or partial matches), where the
+# value for 'arch' must be the full CPU architecture subdirectory (as configured via 'cpu_subdir').
 node_type_map = {
     "cpu_zen2": {
         "os": "linux",
