@@ -25,9 +25,8 @@ import sys
 from pyghee.utils import log
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github
 from tasks.build import get_build_env_cfg
-from tools import config, job_metadata, pr_comments, run_cmd
+from tools import config, git, job_metadata, pr_comments, run_cmd
 from tools.pr_comments import ChatLevels
 
 
@@ -191,30 +190,25 @@ def check_job_status(job_dir):
 
 def update_pr_comment(artefact, repo_name, pr_number, pr_comment_id, state, msg):
     """
-    Update pull request comment for the given comment id or artefact name
+    Update pull request comment for the given comment id
 
     Args:
-        artefact (string): name of artefact that is looked for in a PR comment
+        artefact (string): name of artefact
         repo_name (string): name of the repository (USER_ORG/REPOSITORY)
         pr_number (int): pull request number
+        pr_comment_id (int): ID of comment in pull request
         state (string): value for state column to be used in update
         msg (string): msg (succeeded or failed) describing upload result
 
     Returns:
         None (implicitly)
     """
-    gh = github.get_instance()
-    repo = gh.get_repo(repo_name)
-    pull_request = repo.get_pull(pr_number)
-
-    issue_comment = pr_comments.determine_issue_comment(pull_request, pr_comment_id, artefact)
-    if issue_comment:
+    pr_comment = pr_comments.create_pr_comment_instance(repo_name, pr_number, id=pr_comment_id)
+    if pr_comment:
         dt = datetime.now(timezone.utc)
         comment_update = (f"\n|{dt.strftime('%b %d %X %Z %Y')}|{state}|"
                           f"transfer of `{artefact}` to S3 bucket {msg}|")
-
-        # append update to existing comment
-        issue_comment.edit(issue_comment.body + comment_update)
+        pr_comment.append(comment_update)
 
 
 def append_artefact_to_upload_log(artefact, job_dir):
@@ -265,8 +259,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
     metadata_prefix = deploycfg.get(config.DEPLOYCFG_SETTING_METADATA_PREFIX)
     artefact_prefix = deploycfg.get(config.DEPLOYCFG_SETTING_ARTEFACT_PREFIX)
     signing_str = deploycfg.get(config.DEPLOYCFG_SETTING_SIGNING) or ''
-    github = cfg[config.SECTION_GITHUB]
-    app_name = github.get(config.GITHUB_SETTING_APP_NAME)
+    app_name = git.get_app_name(cfg)
     try:
         signing = json.loads(signing_str)
     except json.decoder.JSONDecodeError:
@@ -291,7 +284,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
 
     if isinstance(bucket_spec, str):
         bucket_name = bucket_spec
-        log(f"Using specified bucket: {bucket_name}")
+        log(f"{funcname}(): Using specified bucket: {bucket_name}")
     elif isinstance(bucket_spec, dict):
         # bucket spec may be a mapping of target repo id to bucket name
         bucket_name = bucket_spec.get(target_repo_id)
@@ -300,7 +293,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
                               f"failed (no bucket specified for {target_repo_id})")
             return
         else:
-            log(f"Using bucket for {target_repo_id}: {bucket_name}")
+            log(f"{funcname}(): Using bucket for {target_repo_id}: {bucket_name}")
     else:
         update_pr_comment(artefact, repo_name, pr_number, pr_comment_id, "not uploaded",
                           f"failed (incorrect bucket spec: {bucket_spec})")
@@ -308,7 +301,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
 
     if isinstance(metadata_prefix, str):
         metadata_prefix_arg = metadata_prefix
-        log(f"Using specified metadata prefix: {metadata_prefix_arg}")
+        log(f"{funcname}(): Using specified metadata prefix: {metadata_prefix_arg}")
     elif isinstance(metadata_prefix, dict):
         # metadata prefix spec may be a mapping of target repo id to metadata prefix
         metadata_prefix_arg = metadata_prefix.get(target_repo_id)
@@ -317,7 +310,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
                               f"failed (no metadata prefix specified for {target_repo_id})")
             return
         else:
-            log(f"Using metadata prefix for {target_repo_id}: {metadata_prefix_arg}")
+            log(f"{funcname}(): Using metadata prefix for {target_repo_id}: {metadata_prefix_arg}")
     else:
         update_pr_comment(artefact, repo_name, pr_number, pr_comment_id, "not uploaded",
                           f"failed (incorrect metadata prefix spec: {metadata_prefix_arg})")
@@ -325,7 +318,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
 
     if isinstance(artefact_prefix, str):
         artefact_prefix_arg = artefact_prefix
-        log(f"Using specified artefact prefix: {artefact_prefix_arg}")
+        log(f"{funcname}(): Using specified artefact prefix: {artefact_prefix_arg}")
     elif isinstance(artefact_prefix, dict):
         # artefact prefix spec may be a mapping of target repo id to artefact prefix
         artefact_prefix_arg = artefact_prefix.get(target_repo_id)
@@ -334,7 +327,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
                               f"failed (no artefact prefix specified for {target_repo_id})")
             return
         else:
-            log(f"Using artefact prefix for {target_repo_id}: {artefact_prefix_arg}")
+            log(f"{funcname}(): Using artefact prefix for {target_repo_id}: {artefact_prefix_arg}")
     else:
         update_pr_comment(artefact, repo_name, pr_number, pr_comment_id, "not uploaded",
                           f"failed (incorrect artefact prefix spec: {artefact_prefix_arg})")
@@ -432,7 +425,7 @@ def upload_artefact(job_dir, artefact, repo_name, pr_number, pr_comment_id):
         }
 
     cmd_and_args = ' '.join(container_cmd + cmd_args)
-    log(f"command to launch upload script: {cmd_and_args}")
+    log(f"{funcname}(): command to launch upload script: {cmd_and_args}")
     out, err, ec = run_cmd(cmd_and_args, 'Upload artefact to S3 bucket', raise_on_error=False, env=my_env)
 
     if ec == 0:
@@ -502,8 +495,13 @@ def determine_successful_jobs(job_dirs):
 
     successes = []
     for job_dir in job_dirs:
-        artefacts = determine_artefacts(job_dir)
         pr_comment_id = determine_pr_comment_id(job_dir)
+        if pr_comment_id == -1:
+            # Assume it is a non-bot job if metadata (PR comment ID) cannot be found - log and skip
+            log(f"{funcname}(): Unable to retrieve PR comment ID from job metadata in '{job_dir}'")
+            continue
+
+        artefacts = determine_artefacts(job_dir)
 
         if check_job_status(job_dir):
             log(f"{funcname}(): SUCCESSFUL job in '{job_dir}'")

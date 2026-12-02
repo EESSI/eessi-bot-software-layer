@@ -425,12 +425,6 @@ class EESSIBotSoftwareLayer(PyGHee):
             )
             create_comment(repo_name, pr_number, comment_body, ChatLevels.BASIC)
         elif label == "bot:deploy":
-            if get_git_hosting_platform(self.cfg) == GITLAB:
-                GL_PR_LABELED_NOT_SUPPORTED = "The `bot:deploy` label was added to this MR. " \
-                                              "Deployment is not yet supported on GitLab."
-                create_comment(repo_name, pr_number, GL_PR_LABELED_NOT_SUPPORTED, ChatLevels.BASIC)
-                return
-
             # run function to deploy built artefacts
             deploy_built_artefacts(event_info)
         else:
