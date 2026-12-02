@@ -19,7 +19,7 @@ The bot consists of two main components provided in this repository:
 > [!WARNING]
 > **Limited feature support in GitLab**
 >
-> Note that GitLab support is currently limited to the `help`, `build`, and `show_config` commands; the job manager is also supported.
+> Note that GitLab support is currently limited to: the `help`, `build`, and `show_config` commands; the `bot:deploy` label; the job manager.
 
 ## <a name="prerequisites"></a>Prerequisites
 
@@ -926,12 +926,12 @@ The `upload_policy` defines what policy is used for uploading built artefacts to
 |`none`|Do not upload any built artefacts.|
 
 ```ini
-deploy_permission = GH_ACCOUNT_1 GH_ACCOUNT_2 ...
+deploy_permission = ACCOUNT_1 ACCOUNT_2 ...
 ```
 
-The `deploy_permission` setting defines which GitHub accounts can trigger the
-deployment procedure. The value can be empty (_no_ GitHub account can trigger the
-deployment), or a space delimited list of GitHub accounts.
+The `deploy_permission` setting defines which GitHub/GitLab accounts can trigger the
+deployment procedure. The value can be empty (_no_ GitHub/GitLab account can trigger the
+deployment), or a space delimited list of GitHub/GitLab accounts.
 
 ```ini
 no_deploy_permission_comment = Label `bot:deploy` has been set by user `{deploy_labeler}`, but this person does not have permission to trigger deployments

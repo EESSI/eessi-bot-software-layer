@@ -325,10 +325,10 @@ bucket_name = eessi-staging
 # 'none'  : do not upload any built artefacts
 upload_policy = once
 
-# which GH account has the permission to trigger the deployment by setting
-# the label 'bot:deploy' (apparently this cannot be restricted on GitHub)
+# which GH/GL account has the permission to trigger the deployment by setting
+# the label 'bot:deploy' (apparently this cannot be restricted on GitHub or GitLab)
 # if value is left/empty _no one_ can trigger the deployment
-# value can be a space delimited list of GH accounts
+# value can be a space delimited list of GH/GL accounts
 deploy_permission =
 
 # template for comment when user who set a label has no permission to trigger deploying artefacts
