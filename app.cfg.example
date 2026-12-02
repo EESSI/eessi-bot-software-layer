@@ -179,13 +179,13 @@ submit_command = /usr/bin/sbatch
 # full path to the job cancellation command
 cancel_command = /usr/bin/scancel
 
-# defines which GitHub accounts have the permission to trigger
-# build jobs, i.e., for which accounts the bot acts on `bot: build ...`
-# commands. If the value is left empty, everyone can trigger build jobs.
-build_permission = -NOT_ALLOWED_GH_ACCOUNT_NAME-
+# defines which accounts have the permission to trigger build jobs,
+# i.e., for which accounts the bot acts on `bot: build ...` commands.
+# If the value is left empty, everyone can trigger build jobs.
+build_permission = -NOT_ALLOWED_ACCOUNT_NAME-
 
 # template for comment when user who set a label has no permission to trigger build jobs
-no_build_permission_comment = GH account `{build_labeler}` is not authorized to trigger or cancel build jobs.
+no_build_permission_comment = Account `{build_labeler}` is not authorized to trigger or cancel build jobs.
 
 # whether or not to allow updating the submit options via custom module det_submit_opts
 # Should only be enabled (true) with care because this will result in code from the target
@@ -273,14 +273,14 @@ allowed_job_env_vars = []
 allowed_submit_args = []
 
 # mechanism to use to clone Git repository
-# 'https' to clone via HTTPS (git clone https://github.com/<owner>/<repo>)
+# 'https' to clone via HTTPS (git clone https://<git_hostname>/<owner>/<repo>)
 # In case of using 'ssh', one may need additional steps to ensure that the bot
 # uses the right ssh key and does not ask for a passphrase (if the key used is
 # protected with one). Here are a few things to consider:
 #  - if the ssh key to be used does not have a standard name (e.g., 'id_rsa'),
 #    add the following entry to '~/.ssh/config' in the bot's account
 #
-#    Host github.com
+#    Host GIT_HOSTNAME
 #      User git
 #      IdentityFile ~/.ssh/NAME_OF_PRIVATE_KEY_FILE
 #
@@ -453,7 +453,7 @@ node_type_map = {
 repos_cfg_dir = PATH_TO_SHARED_DIRECTORY/repos
 
 
-# configuration for event handler which receives events from a GitHub repository.
+# configuration for event handler which receives events from a GitHub repository or GitLab project.
 [event_handler]
 # path to the log file to log messages for event handler
 log_path = /path/to/eessi_bot_event_handler.log

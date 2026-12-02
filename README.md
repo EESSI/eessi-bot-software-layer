@@ -705,18 +705,18 @@ cancel_command = /usr/bin/scancel
 `cancel_command` is the full path to the Slurm command used for cancelling batch jobs. You may want to verify if `scancel` is provided at that path or determine its actual location (using `which scancel`).
 
 ```ini
-build_permission = -NOT_ALLOWED_GH_ACCOUNT_NAME- [...]
+build_permission = -NOT_ALLOWED_ACCOUNT_NAME- [...]
 ```
 
-`build_permission` defines which GitHub accounts have the permission to trigger
+`build_permission` defines which accounts have the permission to trigger
 build jobs, i.e., for which accounts the bot acts on `bot: build ...` commands.
 If the value is left empty, everyone can trigger build jobs. The string
-`-NOT_ALLOWED_GH_ACCOUNT_NAME-` in the example above is not an allowed account
-name on GitHub. Thus, one could not - by accident - give build permissions to an
-unknown account.
+`-NOT_ALLOWED_ACCOUNT_NAME-` in the example above is not an allowed account name
+on GitHub or GitLab. Thus, one could not - by accident - give build permissions
+to an unknown account.
 
 ```ini
-no_build_permission_comment = GH account `{build_labeler}` is not authorized to trigger or cancel build jobs.
+no_build_permission_comment = Account `{build_labeler}` is not authorized to trigger or cancel build jobs.
 ```
 
 `no_build_permission_comment` defines a comment (template) that is used when
@@ -853,13 +853,13 @@ clone_git_repo_via = https
 The `clone_git_repo_via` setting specifies via which mechanism the Git repository
 should be cloned. This can be either:
 
-- `https` (default): clone repository via HTTPS with `git clone https://github.com/<owner>/<repo>`
-- `ssh`: clone repository via SSH with `git clone git@github.com:<owner>/<repo>.git`
+- `https` (default): clone repository via HTTPS with `git clone https://<git_hostname>/<owner>/<repo>`
+- `ssh`: clone repository via SSH with `git clone git@<git_hostname>:<owner>/<repo>.git`
   In case of using 'ssh', one may need additional steps to ensure that the bot uses the right SSH key and does not ask for a passphrase (if the key used is protected with one). Here are a few things to consider:
 - if the ssh key to be used does not have a standard name (e.g., `id_rsa`), add the following entry to `~/.ssh/config` in the bot's account
 
   ```bash
-  Host github.com
+  Host GIT_HOSTNAME
     User git
     IdentityFile ~/.ssh/NAME_OF_PRIVATE_KEY_FILE
   ```
