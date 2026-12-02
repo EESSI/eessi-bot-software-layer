@@ -955,13 +955,17 @@ repository id (see also `repo_target_map` below) to a prefix.
 The prefix itself can use some (environment) variables that are set within
 the upload script (see `artefact_upload_script` above). Currently those are:
 
-- `'${github_repository}'` (which would be expanded to the full name of the GitHub
-  repository, e.g., `EESSI/software-layer`),
 - `'${legacy_aws_path}'` (which expands to the legacy/old prefix being used for
   storing artefacts/metadata files, the old prefix is
-  `EESSI_VERSION/TARBALL_TYPE/OS_TYPE/CPU_ARCHITECTURE/TIMESTAMP/`), _and_
+  `EESSI_VERSION/TARBALL_TYPE/OS_TYPE/CPU_ARCHITECTURE/TIMESTAMP/`),
 - `'${pull_request_number}'` (which would be expanded to the number of the pull
-  request from which the artefact originates).
+  request from which the artefact originates), _and_
+- `'${repository}'` (which would be expanded to the full name of the repository,
+  e.g., `EESSI/software-layer`).
+
+The `'${github_repository}'` variable is deprecated but still usable for
+compatibility. Use `'${repository}'` instead for new configurations.
+
 Note, it's important to single-quote (`'`) the variables as shown above, because
 they may likely not be defined when the bot calls the upload script.
 
@@ -971,10 +975,10 @@ The list of supported variables can be shown by running
 **Examples:**
 
 ```ini
-metadata_prefix = {"eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"}
+metadata_prefix = {"eessi.io-2023.06": "new/${repository}/${pull_request_number}"}
 artefact_prefix = {
     "eessi-pilot-2023.06": "",
-    "eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"
+    "eessi.io-2023.06": "new/${repository}/${pull_request_number}"
     }
 ```
 
