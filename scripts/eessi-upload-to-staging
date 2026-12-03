@@ -131,7 +131,7 @@ endpoint_url=
 # provided via command line arguments
 pr_comment_id="none"
 pull_request_number="none"
-repository="EESSI/software-layer"
+git_repository="EESSI/software-layer"
 github_repository="EESSI/software-layer"
 sign_key=
 sign_script=
@@ -143,7 +143,7 @@ artefact_prefix=
 
 # other variables
 legacy_aws_path=
-variables="github_repository legacy_aws_path pull_request_number repository"
+variables="git_repository github_repository legacy_aws_path pull_request_number"
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -169,7 +169,7 @@ while [[ $# -gt 0 ]]; do
       do
         echo "    ${var} (${!var:-unset})"
       done
-      echo "Note: 'github_repository' is deprecated, use 'repository' instead"
+      echo "Note: 'github_repository' is deprecated, use 'git_repository' instead"
       exit 0
       ;;
     -i|--pr-comment-id)
@@ -197,7 +197,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -r|--repository)
-      repository="$2"
+      git_repository="$2"
       github_repository="$2"
       shift 2
       ;;
@@ -266,7 +266,7 @@ for file in "$*"; do
           aws_path=${legacy_aws_path}
         else
           export pull_request_number
-          export repository
+          export git_repository
           export github_repository
           aws_path=$(envsubst <<< "${artefact_prefix}")
         fi
@@ -307,12 +307,12 @@ for file in "$*"; do
         url="${bucket_base}/${aws_path}/${aws_file}"
         echo "create_metadata_file file=${file} \
                                    url=${url} \
-                                   repository=${repository} \
+                                   repository=${git_repository} \
                                    pull_request_number=${pull_request_number} \
                                    pr_comment_id=${pr_comment_id}"
         metadata_file=$(create_metadata_file "${file}" \
                                              "${url}" \
-                                             "${repository}" \
+                                             "${git_repository}" \
                                              "${pull_request_number}" \
                                              "${pr_comment_id}")
         aws_metadata_file=${aws_file}.meta.txt
@@ -324,7 +324,7 @@ for file in "$*"; do
           aws_path=${legacy_aws_path}
         else
           export pull_request_number
-          export repository
+          export git_repository
           export github_repository
           aws_path=$(envsubst <<< "${metadata_prefix}")
         fi

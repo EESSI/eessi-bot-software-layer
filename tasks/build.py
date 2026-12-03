@@ -39,7 +39,8 @@ from connections import github
 from tools import config, cvmfs_repository, job_metadata, pr_comments, run_cmd
 import tools.filter as tools_filter
 from tools.git import create_git_repository_instance, get_app_name, get_git_hosting_platform, \
-    ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS
+    ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS, \
+    GIT_HOST_DISPLAY_NAMES
 from tools.pr_comments import ChatLevels, create_comment, update_comment
 from tools.build_params import BUILD_PARAM_ARCH, BUILD_PARAM_ACCEL
 
@@ -1335,13 +1336,15 @@ def check_build_permission(event_info):
 
     log(f"{fn}(): build permission '{build_permission}'")
 
+    git_host_display_name = GIT_HOST_DISPLAY_NAMES.get(get_git_hosting_platform(cfg))
     build_labeler = event_info.event_triggered_by
     if build_labeler not in build_permission.split():
         log(f"{fn}(): account '{build_labeler}' is not authorized to build")
         no_build_permission_comment = buildenv.get(config.BUILDENV_SETTING_NO_BUILD_PERMISSION_COMMENT)
         pr_comments.create_comment(repo_name,
                                    pr_number,
-                                   no_build_permission_comment.format(build_labeler=build_labeler),
+                                   no_build_permission_comment.format(git_hosting_platform=git_host_display_name,
+                                                                      build_labeler=build_labeler),
                                    ChatLevels.MINIMAL)
         return False
     else:

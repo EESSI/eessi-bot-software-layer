@@ -705,10 +705,10 @@ cancel_command = /usr/bin/scancel
 `cancel_command` is the full path to the Slurm command used for cancelling batch jobs. You may want to verify if `scancel` is provided at that path or determine its actual location (using `which scancel`).
 
 ```ini
-build_permission = -NOT_ALLOWED_ACCOUNT_NAME- [...]
+build_permission = -NOT_ALLOWED_GIT_ACCOUNT_NAME- [...]
 ```
 
-`build_permission` defines which accounts have the permission to trigger
+`build_permission` defines which GitHub/GitLab accounts have the permission to trigger
 build jobs, i.e., for which accounts the bot acts on `bot: build ...` commands.
 If the value is left empty, everyone can trigger build jobs. The string
 `-NOT_ALLOWED_ACCOUNT_NAME-` in the example above is not an allowed account name
@@ -716,7 +716,7 @@ on GitHub or GitLab. Thus, one could not - by accident - give build permissions
 to an unknown account.
 
 ```ini
-no_build_permission_comment = Account `{build_labeler}` is not authorized to trigger or cancel build jobs.
+no_build_permission_comment = {git_hosting_platform} account `{build_labeler}` is not authorized to trigger or cancel build jobs.
 ```
 
 `no_build_permission_comment` defines a comment (template) that is used when
@@ -955,16 +955,16 @@ repository id (see also `repo_target_map` below) to a prefix.
 The prefix itself can use some (environment) variables that are set within
 the upload script (see `artefact_upload_script` above). Currently those are:
 
+- `'${git_repository}'` (which would be expanded to the full name of the Git
+  repository, e.g., `EESSI/software-layer`),
 - `'${legacy_aws_path}'` (which expands to the legacy/old prefix being used for
   storing artefacts/metadata files, the old prefix is
-  `EESSI_VERSION/TARBALL_TYPE/OS_TYPE/CPU_ARCHITECTURE/TIMESTAMP/`),
+  `EESSI_VERSION/TARBALL_TYPE/OS_TYPE/CPU_ARCHITECTURE/TIMESTAMP/`), _and_
 - `'${pull_request_number}'` (which would be expanded to the number of the pull
-  request from which the artefact originates), _and_
-- `'${repository}'` (which would be expanded to the full name of the repository,
-  e.g., `EESSI/software-layer`).
+  request from which the artefact originates).
 
 The `'${github_repository}'` variable is deprecated but still usable for
-compatibility. Use `'${repository}'` instead for new configurations.
+compatibility. Use `'${git_repository}'` instead for new configurations.
 
 Note, it's important to single-quote (`'`) the variables as shown above, because
 they may likely not be defined when the bot calls the upload script.
@@ -975,10 +975,10 @@ The list of supported variables can be shown by running
 **Examples:**
 
 ```ini
-metadata_prefix = {"eessi.io-2023.06": "new/${repository}/${pull_request_number}"}
+metadata_prefix = {"eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"}
 artefact_prefix = {
     "eessi-pilot-2023.06": "",
-    "eessi.io-2023.06": "new/${repository}/${pull_request_number}"
+    "eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"
     }
 ```
 
