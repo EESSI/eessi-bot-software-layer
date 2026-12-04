@@ -860,7 +860,7 @@ class EESSIBotSoftwareLayer(PyGHee):
 
             # 4) report move to pull request
             clean_up_comment = self.cfg[config.SECTION_CLEAN_UP][config.CLEAN_UP_SETTING_MOVED_JOB_DIRS_COMMENT]
-            moved_comment = clean_up_comment.format(job_dirs=job_dirs, trash_bin_dir=trash_bin_dir)
+            moved_comment = clean_up_comment.format(status=status, job_dirs=job_dirs, trash_bin_dir=trash_bin_dir)
             issue_comment = create_comment(repo_name, pr_number, moved_comment, ChatLevels.CHATTY)
             return issue_comment
 

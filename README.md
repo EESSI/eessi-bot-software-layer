@@ -1329,7 +1329,7 @@ Ideally this is on the same filesystem used by `jobs_base_dir` and `job_ids_dir`
 into the trash bin. If it resides on a different filesystem, the data will be copied.
 
 ```ini
-moved_job_dirs_comment = PR merged! Moved `{job_dirs}` to `{trash_bin_dir}`
+moved_job_dirs_comment = PR {status}! Moved `{job_dirs}` to `{trash_bin_dir}`
 ```
 
 Template that is used by the bot to add a comment to a PR noting down which directories have been
