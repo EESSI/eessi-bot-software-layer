@@ -711,7 +711,7 @@ build_permission = -NOT_ALLOWED_GIT_ACCOUNT_NAME- [...]
 `build_permission` defines which GitHub/GitLab accounts have the permission to trigger
 build jobs, i.e., for which accounts the bot acts on `bot: build ...` commands.
 If the value is left empty, everyone can trigger build jobs. The string
-`-NOT_ALLOWED_ACCOUNT_NAME-` in the example above is not an allowed account name
+`-NOT_ALLOWED_GIT_ACCOUNT_NAME-` in the example above is not an allowed account name
 on GitHub or GitLab. Thus, one could not - by accident - give build permissions
 to an unknown account.
 
