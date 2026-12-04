@@ -19,7 +19,7 @@ The bot consists of two main components provided in this repository:
 > [!WARNING]
 > **Limited feature support in GitLab**
 >
-> Note that GitLab support is currently limited to the `help`, `build`, and `show_config` commands; the job manager is also supported.
+> Note that GitLab support is currently limited to: the `help`, `build`, and `show_config` commands; the `bot:deploy` label; the job manager.
 
 ## <a name="prerequisites"></a>Prerequisites
 
@@ -705,18 +705,18 @@ cancel_command = /usr/bin/scancel
 `cancel_command` is the full path to the Slurm command used for cancelling batch jobs. You may want to verify if `scancel` is provided at that path or determine its actual location (using `which scancel`).
 
 ```ini
-build_permission = -NOT_ALLOWED_GH_ACCOUNT_NAME- [...]
+build_permission = -NOT_ALLOWED_GIT_ACCOUNT_NAME- [...]
 ```
 
-`build_permission` defines which GitHub accounts have the permission to trigger
+`build_permission` defines which GitHub/GitLab accounts have the permission to trigger
 build jobs, i.e., for which accounts the bot acts on `bot: build ...` commands.
 If the value is left empty, everyone can trigger build jobs. The string
-`-NOT_ALLOWED_GH_ACCOUNT_NAME-` in the example above is not an allowed account
-name on GitHub. Thus, one could not - by accident - give build permissions to an
-unknown account.
+`-NOT_ALLOWED_GIT_ACCOUNT_NAME-` in the example above is not an allowed account name
+on GitHub or GitLab. Thus, one could not - by accident - give build permissions
+to an unknown account.
 
 ```ini
-no_build_permission_comment = GH account `{build_labeler}` is not authorized to trigger or cancel build jobs.
+no_build_permission_comment = {git_hosting_platform} account `{build_labeler}` is not authorized to trigger or cancel build jobs.
 ```
 
 `no_build_permission_comment` defines a comment (template) that is used when
@@ -853,13 +853,13 @@ clone_git_repo_via = https
 The `clone_git_repo_via` setting specifies via which mechanism the Git repository
 should be cloned. This can be either:
 
-- `https` (default): clone repository via HTTPS with `git clone https://github.com/<owner>/<repo>`
-- `ssh`: clone repository via SSH with `git clone git@github.com:<owner>/<repo>.git`
+- `https` (default): clone repository via HTTPS with `git clone https://<git_hostname>/<owner>/<repo>`
+- `ssh`: clone repository via SSH with `git clone git@<git_hostname>:<owner>/<repo>.git`
   In case of using 'ssh', one may need additional steps to ensure that the bot uses the right SSH key and does not ask for a passphrase (if the key used is protected with one). Here are a few things to consider:
 - if the ssh key to be used does not have a standard name (e.g., `id_rsa`), add the following entry to `~/.ssh/config` in the bot's account
 
   ```bash
-  Host github.com
+  Host GIT_HOSTNAME
     User git
     IdentityFile ~/.ssh/NAME_OF_PRIVATE_KEY_FILE
   ```
@@ -926,12 +926,12 @@ The `upload_policy` defines what policy is used for uploading built artefacts to
 |`none`|Do not upload any built artefacts.|
 
 ```ini
-deploy_permission = GH_ACCOUNT_1 GH_ACCOUNT_2 ...
+deploy_permission = ACCOUNT_1 ACCOUNT_2 ...
 ```
 
-The `deploy_permission` setting defines which GitHub accounts can trigger the
-deployment procedure. The value can be empty (_no_ GitHub account can trigger the
-deployment), or a space delimited list of GitHub accounts.
+The `deploy_permission` setting defines which GitHub/GitLab accounts can trigger the
+deployment procedure. The value can be empty (_no_ GitHub/GitLab account can trigger the
+deployment), or a space delimited list of GitHub/GitLab accounts.
 
 ```ini
 no_deploy_permission_comment = Label `bot:deploy` has been set by user `{deploy_labeler}`, but this person does not have permission to trigger deployments
@@ -955,13 +955,17 @@ repository id (see also `repo_target_map` below) to a prefix.
 The prefix itself can use some (environment) variables that are set within
 the upload script (see `artefact_upload_script` above). Currently those are:
 
-- `'${github_repository}'` (which would be expanded to the full name of the GitHub
+- `'${git_repository}'` (which would be expanded to the full name of the Git
   repository, e.g., `EESSI/software-layer`),
 - `'${legacy_aws_path}'` (which expands to the legacy/old prefix being used for
   storing artefacts/metadata files, the old prefix is
   `EESSI_VERSION/TARBALL_TYPE/OS_TYPE/CPU_ARCHITECTURE/TIMESTAMP/`), _and_
 - `'${pull_request_number}'` (which would be expanded to the number of the pull
   request from which the artefact originates).
+
+The `'${github_repository}'` variable is deprecated but still usable for
+compatibility. Use `'${git_repository}'` instead for new configurations.
+
 Note, it's important to single-quote (`'`) the variables as shown above, because
 they may likely not be defined when the bot calls the upload script.
 
@@ -971,10 +975,10 @@ The list of supported variables can be shown by running
 **Examples:**
 
 ```ini
-metadata_prefix = {"eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"}
+metadata_prefix = {"eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"}
 artefact_prefix = {
     "eessi-pilot-2023.06": "",
-    "eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"
+    "eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"
     }
 ```
 

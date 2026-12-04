@@ -30,6 +30,11 @@ SUPPORTED_GIT_HOSTS = {
     GITLAB,
 }
 
+GIT_HOST_DISPLAY_NAMES = {
+    GITHUB: "GitHub",
+    GITLAB: "GitLab",
+}
+
 _git_host = None
 
 # Error codes used to indicate failed stages in Git operations

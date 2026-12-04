@@ -63,13 +63,13 @@ instance_url = https://gitlab.com
 
 
 [bot_control]
-# which GH/GL accounts have the permission to send commands to the bot
+# which GitHub/GitLab accounts have the permission to send commands to the bot
 # if value is left/empty everyone can send commands
-# value can be a space delimited list of GH/GL accounts
+# value can be a space delimited list of GitHub/GitLab accounts
 #
-# NOTE, be careful to not list the bot's name (GH app name or GL bot account
-#   name) or it may consider comments created/updated by itself as a bot
-#   command and thus enter an endless loop.
+# NOTE, be careful to not list the bot's name (GitHub app name or GitLab bot
+#   account name) or it may consider comments created/updated by itself as a
+#   bot command and thus enter an endless loop.
 command_permission =
 
 # format of the response when processing bot commands. NOTE, make sure the
@@ -179,13 +179,13 @@ submit_command = /usr/bin/sbatch
 # full path to the job cancellation command
 cancel_command = /usr/bin/scancel
 
-# defines which GitHub accounts have the permission to trigger
-# build jobs, i.e., for which accounts the bot acts on `bot: build ...`
-# commands. If the value is left empty, everyone can trigger build jobs.
-build_permission = -NOT_ALLOWED_GH_ACCOUNT_NAME-
+# defines which GitHub/GitLab accounts have the permission to trigger build
+# jobs, i.e., for which accounts the bot acts on `bot: build ...` commands.
+# If the value is left empty, everyone can trigger build jobs.
+build_permission = -NOT_ALLOWED_GIT_ACCOUNT_NAME-
 
 # template for comment when user who set a label has no permission to trigger build jobs
-no_build_permission_comment = GH account `{build_labeler}` is not authorized to trigger or cancel build jobs.
+no_build_permission_comment = {git_hosting_platform} account `{build_labeler}` is not authorized to trigger or cancel build jobs.
 
 # whether or not to allow updating the submit options via custom module det_submit_opts
 # Should only be enabled (true) with care because this will result in code from the target
@@ -273,14 +273,14 @@ allowed_job_env_vars = []
 allowed_submit_args = []
 
 # mechanism to use to clone Git repository
-# 'https' to clone via HTTPS (git clone https://github.com/<owner>/<repo>)
+# 'https' to clone via HTTPS (git clone https://<git_hostname>/<owner>/<repo>)
 # In case of using 'ssh', one may need additional steps to ensure that the bot
 # uses the right ssh key and does not ask for a passphrase (if the key used is
 # protected with one). Here are a few things to consider:
 #  - if the ssh key to be used does not have a standard name (e.g., 'id_rsa'),
 #    add the following entry to '~/.ssh/config' in the bot's account
 #
-#    Host github.com
+#    Host GIT_HOSTNAME
 #      User git
 #      IdentityFile ~/.ssh/NAME_OF_PRIVATE_KEY_FILE
 #
@@ -325,10 +325,10 @@ bucket_name = eessi-staging
 # 'none'  : do not upload any built artefacts
 upload_policy = once
 
-# which GH account has the permission to trigger the deployment by setting
-# the label 'bot:deploy' (apparently this cannot be restricted on GitHub)
+# which GitHub/GitLab account has the permission to trigger the deployment by setting
+# the label 'bot:deploy' (apparently this cannot be restricted on GitHub or GitLab)
 # if value is left/empty _no one_ can trigger the deployment
-# value can be a space delimited list of GH accounts
+# value can be a space delimited list of GitHub/GitLab accounts
 deploy_permission =
 
 # template for comment when user who set a label has no permission to trigger deploying artefacts
@@ -341,17 +341,19 @@ no_deploy_permission_comment = Label `bot:deploy` has been set by user `{deploy_
 #   repo_target_map) to a prefix.
 # - The prefix itself can use some (environment) variables that are set within
 #   the script. Currently those are:
-#   * 'github_repository' (which would be expanded to the full name of the GitHub
+#   * 'git_repository' (which would be expanded to the full name of the Git
 #     repository, e.g., 'EESSI/software-layer'),
 #   * 'legacy_aws_path' (which expands to the legacy/old prefix being used for
 #     storing artefacts/metadata files) and
 #   * 'pull_request_number' (which would be expanded to the number of the pull
 #     request from which the artefact originates).
+#   The 'github_repository' variable is deprecated but still usable for
+#   compatibility. Use 'git_repository' instead for new configurations.
 # - The list of supported variables can be shown by running
 #   `scripts/eessi-upload-to-staging --list-variables`.
 # - Examples:
-#   metadata_prefix = {"eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"}
-#   artefact_prefix = {"eessi-pilot-2023.06": "", "eessi.io-2023.06": "new/${github_repository}/${pull_request_number}"}
+#   metadata_prefix = {"eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"}
+#   artefact_prefix = {"eessi-pilot-2023.06": "", "eessi.io-2023.06": "new/${git_repository}/${pull_request_number}"}
 # If left empty, the old/legacy prefix is being used.
 metadata_prefix =
 artefact_prefix =
@@ -451,7 +453,7 @@ node_type_map = {
 repos_cfg_dir = PATH_TO_SHARED_DIRECTORY/repos
 
 
-# configuration for event handler which receives events from a GitHub repository.
+# configuration for event handler which receives events from a GitHub repository or GitLab project.
 [event_handler]
 # path to the log file to log messages for event handler
 log_path = /path/to/eessi_bot_event_handler.log
