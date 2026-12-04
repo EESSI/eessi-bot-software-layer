@@ -40,7 +40,7 @@ from tools.commands import EESSIBotCommand, EESSIBotCommandError, \
     contains_any_bot_command, get_bot_command, get_supported_commands, ALL_COMMANDS
 from tools.event_info import create_event_info_instance
 from tools.filter import FILTER_COMPONENT_INST
-from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform, GITLAB
+from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform
 from tools.permissions import check_command_permission
 from tools.pr_comments import ChatLevels, create_comment
 
@@ -827,11 +827,6 @@ class EESSIBotSoftwareLayer(PyGHee):
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
 
-        if get_git_hosting_platform(self.cfg) == GITLAB:
-            GL_PR_CLOSED_NOT_SUPPORTED = "The MR was closed. Job directory cleanup is not yet supported on GitLab."
-            create_comment(repo_name, pr_number, GL_PR_CLOSED_NOT_SUPPORTED, ChatLevels.CHATTY)
-            return
-
         # Detect event and report if PR was merged or closed
         # next value: True -> PR merged, False -> PR closed
         mergedOrClosed = event_info.pr_merged_status
@@ -865,7 +860,7 @@ class EESSIBotSoftwareLayer(PyGHee):
 
             # 4) report move to pull request
             clean_up_comment = self.cfg[config.SECTION_CLEAN_UP][config.CLEAN_UP_SETTING_MOVED_JOB_DIRS_COMMENT]
-            moved_comment = clean_up_comment.format(job_dirs=job_dirs, trash_bin_dir=trash_bin_dir)
+            moved_comment = clean_up_comment.format(status=status, job_dirs=job_dirs, trash_bin_dir=trash_bin_dir)
             issue_comment = create_comment(repo_name, pr_number, moved_comment, ChatLevels.CHATTY)
             return issue_comment
 
