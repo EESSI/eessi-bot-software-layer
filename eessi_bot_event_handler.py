@@ -40,7 +40,7 @@ from tools.commands import EESSIBotCommand, EESSIBotCommandError, \
     contains_any_bot_command, get_bot_command, get_supported_commands, ALL_COMMANDS
 from tools.event_info import create_event_info_instance
 from tools.filter import FILTER_COMPONENT_INST
-from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform, GITLAB
+from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform
 from tools.permissions import check_command_permission
 from tools.pr_comments import ChatLevels, create_comment
 
