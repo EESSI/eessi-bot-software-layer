@@ -827,11 +827,6 @@ class EESSIBotSoftwareLayer(PyGHee):
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
 
-        if get_git_hosting_platform(self.cfg) == GITLAB:
-            GL_PR_CLOSED_NOT_SUPPORTED = "The MR was closed. Job directory cleanup is not yet supported on GitLab."
-            create_comment(repo_name, pr_number, GL_PR_CLOSED_NOT_SUPPORTED, ChatLevels.CHATTY)
-            return
-
         # Detect event and report if PR was merged or closed
         # next value: True -> PR merged, False -> PR closed
         mergedOrClosed = event_info.pr_merged_status
