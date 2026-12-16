@@ -29,7 +29,6 @@ from pyghee.utils import log
 import waitress
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github
 from tasks.build import cancel_jobs, check_build_permission, get_job_ids, get_node_types, \
     get_work_dirs, request_bot_build_issue_comments, submit_build_jobs, check_allowed_args_config
 from tasks.deploy import deploy_built_artefacts, determine_job_dirs
@@ -738,7 +737,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         cancelling the jobs.
 
         Args:
-            event_info (dict): event received by event_handler
+            event_info (EventInfo): event received by event_handler
             bot_command (EESSIBotCommand): command to be handled
 
         Returns:
@@ -746,13 +745,9 @@ class EESSIBotSoftwareLayer(PyGHee):
         """
         self.log("processing bot command 'cancel'")
 
-        request_body = event_info["raw_request_body"]
-        repo_name = request_body["repository"]["full_name"]
-        pr_number = request_body["issue"]["number"]
-        user = request_body["comment"]["user"]["login"]
-
-        gh = github.get_instance()
-        pr = gh.get_repo(repo_name).get_pull(pr_number)
+        repo_name = event_info.repo_name
+        pr_number = event_info.pr_number
+        user = event_info.event_triggered_by
 
         # Jobs can only be cancelled by the user who submitted the job
         # -> No need to proceed if user cannot submit jobs
@@ -778,7 +773,7 @@ class EESSIBotSoftwareLayer(PyGHee):
                 log(f"Skipping job {job_id} - not found")
 
         # Cancel jobs
-        cancelled_jobs = cancel_jobs(work_dirs, user, pr, self.cfg)
+        cancelled_jobs = cancel_jobs(work_dirs, user, repo_name, pr_number, self.cfg)
         if len(cancelled_jobs) == 0:
             return "\n  - No jobs were cancelled."
         else:
