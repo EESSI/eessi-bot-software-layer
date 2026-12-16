@@ -29,7 +29,6 @@ from pyghee.utils import log
 import waitress
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github
 from tasks.build import cancel_jobs, check_build_permission, get_job_ids, get_node_types, \
     get_work_dirs, request_bot_build_issue_comments, submit_build_jobs, check_allowed_args_config
 from tasks.deploy import deploy_built_artefacts, determine_job_dirs

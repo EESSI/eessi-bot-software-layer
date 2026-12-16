@@ -41,7 +41,7 @@ import tools.filter as tools_filter
 from tools.git import create_git_repository_instance, get_app_name, get_git_hosting_platform, \
     ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS, \
     GIT_HOST_DISPLAY_NAMES
-from tools.pr_comments import ChatLevels, create_comment, update_comment
+from tools.pr_comments import ChatLevels, create_comment
 from tools.build_params import BUILD_PARAM_ARCH, BUILD_PARAM_ACCEL
 
 # defaults (used if not specified via, eg, 'app.cfg')
