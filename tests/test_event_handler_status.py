@@ -16,6 +16,7 @@ import pytest
 
 import eessi_bot_event_handler as eh
 from tools.commands import EESSIBotCommand
+from tools.event_info import GitHubEventInfo
 
 
 def make_handler(app_name):
@@ -25,7 +26,9 @@ def make_handler(app_name):
     return handler
 
 
-EVENT_INFO = {'raw_request_body': {'repository': {'full_name': 'org/repo'}, 'issue': {'number': 1}}}
+EVENT_INFO = GitHubEventInfo({'type': 'issue_comment',
+                              'raw_request_body': {'issue': {'number': 1, 'pull_request': {}},
+                                                   'repository': {'full_name': 'org/repo'}}})
 
 
 @pytest.mark.parametrize("cmd, expect_comment", [
@@ -34,10 +37,16 @@ EVENT_INFO = {'raw_request_body': {'repository': {'full_name': 'org/repo'}, 'iss
     ("status instance:my", True),
     ("status instance:other-bot", False),
     ("status architecture:x86_64/intel/haswell", True),
+    ("status last_build", True),
+    ("status last_build instance:my-bot", True),
+    ("status last_build instance:my", True),
+    ("status last_build instance:other-bot", False),
+    ("status last_build architecture:x86_64/intel/haswell", True),
 ])
 def test_status_instance_filter(cmd, expect_comment):
     handler = make_handler('my-bot')
-    table = {'arch': [], 'date': [], 'status': [], 'url': [], 'result': []}
+    table = {'on arch': [], 'for arch': [], 'for repo': [], 'date': [], 'status': [], 'url': [],
+             'result': [], 'commit sha': []}
     with patch.object(eh, 'get_app_name', return_value='my-bot'), \
             patch.object(eh, 'get_build_jobs_status_table', return_value=table), \
             patch.object(eh, 'create_comment') as mock_create:
