@@ -189,6 +189,9 @@ class MockGitHub:
     def __init__(self):
         self.repos = {}
 
+    def withLazy(self, lazy):
+        return self
+
     def create_repo(self, repo_name):
         if repo_name in self.repos:
             raise CreateRepositoryException

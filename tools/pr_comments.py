@@ -206,25 +206,43 @@ class BasePRComment(ABC):
         pr_number (int): Pull request number
         body (str, optional): Comment body. Provide when creating a new comment.
         id (int, optional): ID of an existing comment. Provide when referencing an existing comment.
+        comment_obj (Any, optional): PR comment instance of a package for a Git hosting platform, i.e.,
+            IssueComment from PyGithub or ProjectMergeRequestNote from python-gitlab. Provide when the
+            comment has already been retrieved.
 
-    Exactly one of body or id must be provided.
+    Exactly one of body, id or comment_obj must be provided.
     """
-    def __init__(self, repo_name, pr_number, body=None, id=None):
-        # Exactly one of body (new comment) or id (existing comment) must be provided
-        if (body is None) == (id is None):
-            err_msg = "Exactly one of 'body' or 'id' must be "
-            err_msg += "set when initializing a comment class."
-            raise ValueError(err_msg)
-
-        if id is not None and not str(id).strip():
-            raise ValueError("'id' must not be empty.")
-
-        self.body = body
-        self.id = id
+    def __init__(self, repo_name, pr_number, body=None, id=None, comment_obj=None):
         self.repo_name = repo_name
         self.pr_number = pr_number
+        self.body = body
+        self.id = id
+        self._comment_obj = comment_obj
         self._pr_obj = None
-        self._comment_obj = None
+
+        # Exactly one of 'body' or 'id' is provided and 'comment_obj' is not provided
+        if (body, id).count(None) == 1 and comment_obj is None:
+            self._init_with_body_or_id()
+        # None of 'body' or 'id' is provided and 'comment_obj' is provided
+        elif (body, id).count(None) == 2 and comment_obj is not None:
+            self._init_with_comment_obj()
+        else:
+            err_msg = "When creating a PRComment instance, provide exactly one of 'body', 'id' or 'comment_obj'."
+            raise ValueError(err_msg)
+
+        self._init_pr_obj()
+
+    @abstractmethod
+    def _init_with_body_or_id(self):
+        pass
+
+    @abstractmethod
+    def _init_with_comment_obj(self):
+        pass
+
+    @abstractmethod
+    def _init_pr_obj(self):
+        pass
 
     @property
     def body(self):
@@ -282,9 +300,16 @@ class GitHubPRComment(BasePRComment):
     """
     PRComment class for use with GitHub.
     """
-    def __init__(self, repo_name, pr_number, body=None, id=None):
-        super().__init__(repo_name, pr_number, body, id)
-        gh = github.get_instance()
+    def _init_with_body_or_id(self):
+        # No need to do anything
+        pass
+
+    def _init_with_comment_obj(self):
+        self.body = self._comment_obj.body
+        self.id = self._comment_obj.id
+
+    def _init_pr_obj(self):
+        gh = github.get_instance().withLazy(lazy=True)
         repo = gh.get_repo(self.repo_name)
         self._pr_obj = repo.get_pull(self.pr_number)
 
@@ -332,17 +357,25 @@ class GitLabPRComment(BasePRComment):
     """
     PRComment class for use with GitLab.
     """
-    def __init__(self, repo_name, pr_number, body=None, id=None):
-        super().__init__(repo_name, pr_number, body, id)
-        gl = gitlab.get_instance()
-        proj = gl.projects.get(self.repo_name)
-        self._pr_obj = proj.mergerequests.get(self.pr_number)
+    def _init_with_body_or_id(self):
+        self._gl_obj = gitlab.get_instance()
+
+    def _init_with_comment_obj(self):
+        self._gl_obj = self._comment_obj.manager.gitlab
+        self.body = self._comment_obj.body
+        self.id = self._comment_obj.id
+
+    def _init_pr_obj(self):
+        proj = self._gl_obj.projects.get(self.repo_name, lazy=True)
+        self._pr_obj = proj.mergerequests.get(self.pr_number, lazy=True)
 
     @property
     def html_url(self):
+        # Only return URL if comment has been retrieved
         if self._comment_obj:
             # GitLab comment object does not include a comment URL
-            return f"{self._pr_obj.web_url}#note_{self._comment_obj.id}"
+            base_url = self._gl_obj.url
+            return f"{base_url}/{self.repo_name}/-/merge_requests/{self.pr_number}#note_{self.id}"
         return None
 
     def get(self):
@@ -380,7 +413,7 @@ class GitLabPRComment(BasePRComment):
 PRComment = Union[GitHubPRComment, GitLabPRComment]
 
 
-def create_pr_comment_instance(repo_name, pr_number, body=None, id=None):
+def create_pr_comment_instance(repo_name, pr_number, body=None, id=None, comment_obj=None):
     """
     Creates a PRComment instance for the configured Git hosting platform.
 
@@ -397,7 +430,7 @@ def create_pr_comment_instance(repo_name, pr_number, body=None, id=None):
     """
     git_host = get_git_hosting_platform()
     if git_host == GITHUB:
-        return GitHubPRComment(repo_name=repo_name, pr_number=pr_number, body=body, id=id)
+        return GitHubPRComment(repo_name=repo_name, pr_number=pr_number, body=body, id=id, comment_obj=comment_obj)
     elif git_host == GITLAB:
-        return GitLabPRComment(repo_name=repo_name, pr_number=pr_number, body=body, id=id)
+        return GitLabPRComment(repo_name=repo_name, pr_number=pr_number, body=body, id=id, comment_obj=comment_obj)
     return None
