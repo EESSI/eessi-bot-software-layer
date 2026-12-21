@@ -75,7 +75,7 @@ def test_add_single_action_filter():
     component = 'arch'
     pattern = '.*intel.*'
     af.add_filter(component, pattern)
-    expected = "architecture:.*intel.*"
+    expected = "architecture:'.*intel.*'"
     actual = af.to_string()
     assert expected == actual
 
@@ -121,13 +121,13 @@ def complex_filter():
 def test_remove_existing_filter(complex_filter):
     component1 = 'architecture'
     pattern1 = '.*intel.*'
-    filter_string1 = f"{component1}:{pattern1}"
+    filter_string1 = f"{component1}:'{pattern1}'"
     component2 = 'repository'
     pattern2 = 'nessi.no-2022.*'
-    filter_string2 = f"{component2}:{pattern2}"
+    filter_string2 = f"{component2}:'{pattern2}'"
     component3 = 'instance'
     pattern3 = '[aA]'
-    filter_string3 = f"{component3}:{pattern3}"
+    filter_string3 = f"{component3}:'{pattern3}'"
 
     # remove last filter
     org_filter = copy.deepcopy(complex_filter)
@@ -206,7 +206,7 @@ def test_check_matching_simple_filter():
     component = 'arch'
     pattern = '.*intel.*'
     af.add_filter(component, pattern)
-    expected = f"architecture:{pattern}"
+    expected = f"architecture:'{pattern}'"
     actual = af.to_string()
     assert expected == actual
 
@@ -217,9 +217,9 @@ def test_check_matching_simple_filter():
 
 
 def test_create_complex_filter(complex_filter):
-    expected = "architecture:.*intel.*"
-    expected += " repository:nessi.no-2022.*"
-    expected += " instance:[aA]"
+    expected = "architecture:'.*intel.*'"
+    expected += " repository:'nessi.no-2022.*'"
+    expected += " instance:'[aA]'"
     actual = complex_filter.to_string()
     assert expected == actual
 

@@ -1046,7 +1046,7 @@ class TestPrepareExportVarsFile:
         path = os.path.join(job_dir, "cfg", EXPORT_VARS_FILE)
         with open(path) as file:
             content = file.read()
-        assert "export SKIP_TESTS=yes" in content
+        assert 'export SKIP_TESTS="yes"' in content
 
     def test_var_with_spaces_is_quoted(self, tmp_path):
         job_dir = str(tmp_path)
@@ -1064,5 +1064,5 @@ class TestPrepareExportVarsFile:
         path = os.path.join(job_dir, "cfg", EXPORT_VARS_FILE)
         with open(path) as file:
             content = file.read()
-        assert "export SKIP_TESTS=yes" in content
+        assert 'export SKIP_TESTS="yes"' in content
         assert 'export EB_ARGS="--from-pr 345"' in content
