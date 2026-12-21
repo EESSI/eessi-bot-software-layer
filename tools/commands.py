@@ -186,7 +186,7 @@ class EESSIBotCommand:
             if normalized_filters:
                 try:
                     log(f"Passing the following arguments to the EESSIBotActionFilter: {normalized_filters}")
-                    self.action_filters = EESSIBotActionFilter(filter_list=normalized_filters)
+                    self.action_filters = EESSIBotActionFilter(normalized_filters)
                 except EESSIBotActionFilterError as err:
                     log(f"ERROR: EESSIBotActionFilterError - {err.args}")
                     self.action_filters = None
