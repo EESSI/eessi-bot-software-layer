@@ -241,7 +241,7 @@ def check_argument_unit(arg_unit, arg_type=ARG_TYPE_KEY_VALUE):
             messages)
 
     Returns:
-        (bool): True if the unit is safe, False otherwise
+        (bool): True if the argument unit is safe, False otherwise
 
     Raises:
         ValueError: if arg_type is not a recognized arg type.
@@ -473,7 +473,7 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
                     key_matched = True
                     break
             if not key_matched:
-                log(f"{fn}(): {arg_type} '{arg}' rejected (key '{key}' does not match any pattern)")
+                log(f"{fn}(): {arg_type} '{arg}' rejected (key '{key}' does not match any allowed pattern)")
                 rejected.append(arg)
                 continue
 
@@ -494,7 +494,7 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
                 if matched_empty_value:
                     accepted.append(arg)
                 else:
-                    log(f"{fn}(): {arg_type} '{arg}' rejected (empty value not allowed)")
+                    log(f"{fn}(): {arg_type} '{arg}' rejected (empty value not allowed for matching allowed keys)")
                     rejected.append(arg)
                 continue
         elif arg_type == ARG_TYPE_STR_VALUE:
@@ -506,7 +506,7 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
         else:
             raise ValueError(f"unknown arg_type '{arg_type}'")
 
-        # tokens should be non-empty here
+        # tokens is known to be a non-empty list here (see above)
         units = pair_tokens(tokens)
 
         # Every unit must match at least one pattern's 'value' regex
@@ -526,7 +526,7 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
                         break
             if not unit_matched:
                 all_units_matched = False
-                log(f"{fn}(): {arg_type} '{arg}' rejected (unit '{unit}' does not match any pattern)")
+                log(f"{fn}(): {arg_type} '{arg}' rejected (unit '{unit}' does not match any allowed pattern)")
                 break
 
         if all_units_matched:
@@ -537,11 +537,13 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
                     all_safe = False
                     break
             if all_safe:
-                log(f"{fn}(): {arg_type} '{arg}' accepted (passes all checks)")
+                log(f"{fn}(): {arg_type} '{arg}' accepted (passes all defence-in-depth checks)")
                 accepted.append(arg)
             else:
+                log(f"{fn}(): {arg_type} '{arg}' rejected (fails defence-in-depth checks)")
                 rejected.append(arg)
         else:
+            log(f"{fn}(): {arg_type} '{arg}' rejected (one or more units not accepted)")
             rejected.append(arg)
 
     return accepted, rejected
@@ -556,7 +558,7 @@ def pair_tokens(tokens):
     - a flag (starting with '--') without '=' followed by a value token that
       does not start with '--' (e.g. ('--from-pr', '345')) -- joined with a space
     - a bare flag (starting with '--') without '=' and with no following value
-      (e.g. '--include-easyblock')
+      (e.g. '--disable-cleanup-builddir')
     - any other single token (e.g. a bare value without a preceding flag)
 
     Args:
@@ -568,26 +570,26 @@ def pair_tokens(tokens):
     fn = sys._getframe().f_code.co_name
 
     units = []
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
+    tnr = 0
+    while tnr < len(tokens):
+        token = tokens[tnr]
         if '=' in token:
             # Self-contained unit (e.g. '--time=30' or 'KEY=VALUE')
             units.append(token)
-            i += 1
+            tnr += 1
         elif token.startswith('--'):
             # Flag without '=' -- check if next token is a value
-            if i + 1 < len(tokens) and not tokens[i + 1].startswith('--'):
-                units.append(f"{token} {tokens[i + 1]}")
-                i += 2
+            if tnr + 1 < len(tokens) and not tokens[tnr + 1].startswith('--'):
+                units.append(f"{token} {tokens[tnr + 1]}")
+                tnr += 2
             else:
                 # Bare flag (no value)
                 units.append(token)
-                i += 1
+                tnr += 1
         else:
             # Bare value without a preceding flag
             units.append(token)
-            i += 1
+            tnr += 1
 
     log(f"{fn}(): tokens {tokens} paired into units {units}")
     return units
@@ -855,16 +857,12 @@ def prepare_export_vars_file(job_dir, exportvars):
     """
     fn = sys._getframe().f_code.co_name
 
-    # Re-quote values containing spaces so the shell interprets them correctly
-    # when export_vars.sh is sourced (e.g. EB_ARGS="--from-pr 345 --parallel=6").
+    # Always quote values regardless whether they contain spaces or not.
     lines = []
     for var in exportvars:
         if '=' in var:
             key, value = var.split('=', 1)
-            if ' ' in value:
-                lines.append(f'export {key}="{value}"')
-            else:
-                lines.append(f'export {var}')
+            lines.append(f'export {key}="{value}"')
         else:
             lines.append(f'export {var}')
     content = '\n'.join(lines)

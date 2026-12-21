@@ -788,7 +788,7 @@ allowed_job_env_vars = [{"key": "EB_ARGS", "value": "--from-pr[= ][0-9]+"}]
 allowed_job_env_vars = [
   {"key": "EB_ARGS", "value": "--from-pr[= ][0-9]+"},
   {"key": "EB_ARGS", "value": "--parallel[= ][0-9]+"},
-  {"key": "EB_ARGS", "value": "--include-easyblock"}
+  {"key": "EB_ARGS", "value": "--disable-cleanup-builddir"}
 ]
 ```
 
@@ -840,7 +840,7 @@ match at least one allowed pattern. Use `[= ]` to match both `--flag=value` and
 `--flag value` forms:
 
 ```ini
-# allow --time and --mem with numeric values, using either form
+# allow --time, --mem and --ntasks with numeric values, using either form (separated by '=' or space)
 allowed_submit_args = [
   {"value": "--time[= ][0-9]+"},
   {"value": "--mem[= ][0-9]+G"},

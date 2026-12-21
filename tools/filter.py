@@ -300,8 +300,7 @@ class EESSIBotActionFilter:
         for _filter in self.action_filters:
             cm = _filter.component
             re = _filter.pattern
-            if any(char.isspace() for char in re):
-                re = shlex.quote(re)
+            re = shlex.quote(re)
             filter_str_list.append(f"{cm}:{re}")
         return " ".join(filter_str_list)
 

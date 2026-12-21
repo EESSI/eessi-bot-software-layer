@@ -220,8 +220,8 @@ allowed_exportvars = []
 # `job_env_vars` filters are allowed to be added to the file `export_vars.sh`.
 # Each list element is a dictionary with 'key' and 'value' entries which define
 # regular expressions for the `KEY` and an _argument unit_ in the `VALUE`,
-# respectively. A 'KEY=VALUE' pair is accepted if each `KEY=`_`argument unit`_
-# pair matches at least one list item. That is, `KEY` part matches the list
+# respectively. A `KEY=`_`argument unit`_ pair is accepted if it mataches
+# at least one item of the `allowed_job_env_vars` list. That is, `KEY` part matches the list
 # item's 'key' regex and the _`argument unit`_ matches the 'value' regex of the
 # same list item. Otherwise it is rejected and no jobs are prepared.
 #
@@ -250,7 +250,7 @@ allowed_exportvars = []
 #     allowed_job_env_vars = [
 #       {"key": "EB_ARGS", "value": "--from-pr[= ][0-9]+"},
 #       {"key": "EB_ARGS", "value": "--parallel[= ][0-9]+"},
-#       {"key": "EB_ARGS", "value": "--include-easyblock"}
+#       {"key": "EB_ARGS", "value": "--disable-cleanup-builddir"}
 #     ]
 #
 # It's safe to use the following line as default setting:

@@ -709,12 +709,12 @@ class TestValidateArgs:
         patterns = [
             {"key": "EB_ARGS", "value": "--from-pr[= ][0-9]+"},
             {"key": "EB_ARGS", "value": "--parallel[= ][0-9]+"},
-            {"key": "EB_ARGS", "value": "--include-easyblock"},
+            {"key": "EB_ARGS", "value": "--disable-cleanup-builddir"},
         ]
         accepted, rejected = validate_args(
-            ["EB_ARGS=--from-pr 345 --parallel=6 --include-easyblock"], patterns, arg_type=ARG_TYPE_KEY_VALUE
+            ["EB_ARGS=--from-pr 345 --parallel=6 --disable-cleanup-builddir"], patterns, arg_type=ARG_TYPE_KEY_VALUE
         )
-        assert accepted == ["EB_ARGS=--from-pr 345 --parallel=6 --include-easyblock"]
+        assert accepted == ["EB_ARGS=--from-pr 345 --parallel=6 --disable-cleanup-builddir"]
         assert rejected == []
 
     def test_job_env_vars_multiword_rejected_unit(self):
@@ -778,15 +778,15 @@ class TestPairTokens:
         ]
 
     def test_bare_flag(self):
-        assert pair_tokens(["--include-easyblock"]) == ["--include-easyblock"]
+        assert pair_tokens(["--disable-cleanup-builddir"]) == ["--disable-cleanup-builddir"]
 
     def test_bare_flag_followed_by_flag(self):
-        assert pair_tokens(["--include-easyblock", "--verbose"]) == [
-            "--include-easyblock", "--verbose"
+        assert pair_tokens(["--disable-cleanup-builddir", "--verbose"]) == [
+            "--disable-cleanup-builddir", "--verbose"
         ]
 
     def test_bare_flag_then_value(self):
-        assert pair_tokens(["--include-easyblock", "435"]) == ["--include-easyblock 435"]
+        assert pair_tokens(["--include-easyblock-from-pr", "12345"]) == ["--include-easyblock-from-pr 12345"]
 
     def test_empty_list(self):
         assert pair_tokens([]) == []

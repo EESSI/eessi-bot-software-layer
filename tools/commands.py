@@ -114,7 +114,7 @@ class EESSIBotCommand:
             cmd_as_list = shlex.split(cmd_str)
         except ValueError as err:
             log(f"ERROR parsing bot command '{cmd_str}' failed with {err}")
-            raise EESSIBotCommandError("invalid quoting in bot command") from err
+            raise EESSIBotCommandError(f"Parsing bot command failed: {err}") from err
         self.command = cmd_as_list[0]  # E.g. 'build' or 'help'
         self.general_args = []
         self.action_filters = None
