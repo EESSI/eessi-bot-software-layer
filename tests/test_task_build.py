@@ -750,6 +750,18 @@ class TestValidateArgs:
         assert accepted == []
         assert rejected == ["EB_ARGS=--from-pr 345 --evil-flag"]
 
+    def test_job_env_vars_multiword_space_form_rejected_equals_only_pattern(self):
+        # Same input as test_job_env_vars_multiword_rejected_unit, but with an
+        # equals-only pattern: '--from-pr 345' (space form) must not match.
+        patterns = [
+            {"key": "EB_ARGS", "value": "--from-pr=[0-9]+"},
+        ]
+        accepted, rejected = validate_args(
+            ["EB_ARGS=--from-pr 345 --evil-flag"], patterns, arg_type=ARG_TYPE_KEY_VALUE
+        )
+        assert accepted == []
+        assert rejected == ["EB_ARGS=--from-pr 345 --evil-flag"]
+
     def test_submit_args_multiword_equals_form(self):
         patterns = [
             {"value": "--time[= ][0-9]+"},
@@ -1069,7 +1081,7 @@ class TestPrepareExportVarsFile:
         path = os.path.join(job_dir, "cfg", EXPORT_VARS_FILE)
         with open(path) as file:
             content = file.read()
-        assert 'export SKIP_TESTS="yes"' in content
+        assert content == 'export SKIP_TESTS="yes"'
 
     def test_var_with_spaces_is_quoted(self, tmp_path):
         job_dir = str(tmp_path)
@@ -1087,5 +1099,9 @@ class TestPrepareExportVarsFile:
         path = os.path.join(job_dir, "cfg", EXPORT_VARS_FILE)
         with open(path) as file:
             content = file.read()
-        assert 'export SKIP_TESTS="yes"' in content
-        assert 'export EB_ARGS="--from-pr 345"' in content
+        # no trailing newline: prepare_export_vars_file joins lines with '\n'
+        expected = '\n'.join([
+            'export SKIP_TESTS="yes"',
+            'export EB_ARGS="--from-pr 345"',
+        ])
+        assert content == expected
