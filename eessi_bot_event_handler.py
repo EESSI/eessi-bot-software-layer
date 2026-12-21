@@ -31,7 +31,7 @@ import waitress
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
 from connections import github
 from tasks.build import cancel_jobs, check_build_permission, get_job_ids, get_node_types, \
-    get_work_dirs, request_bot_build_issue_comments, submit_build_jobs, check_allowed_args_config
+    get_work_dirs, get_build_jobs_status_table, submit_build_jobs, check_allowed_args_config
 from tasks.deploy import deploy_built_artefacts, determine_job_dirs
 from tasks.clean_up import move_to_trash_bin
 from tools import config
@@ -637,7 +637,7 @@ class EESSIBotSoftwareLayer(PyGHee):
 
         repo_name = event_info['raw_request_body']['repository']['full_name']
         pr_number = event_info['raw_request_body']['issue']['number']
-        status_table = request_bot_build_issue_comments(repo_name, pr_number)
+        status_table = get_build_jobs_status_table(repo_name, pr_number)
         self.log(f"Retrieved status table from issue comments: {status_table}")
 
         if 'last_build' in bot_command.general_args:

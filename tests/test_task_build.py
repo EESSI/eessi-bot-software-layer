@@ -18,7 +18,7 @@
 import filecmp
 import os
 import re
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 # Third party imports (anything installed into the local Python environment)
 from collections import namedtuple
@@ -26,7 +26,7 @@ from datetime import datetime
 import pytest
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from tasks.build import Job, create_pr_comment, request_bot_build_issue_comments
+from tasks.build import Job, create_pr_comment, get_build_jobs_status_table
 from tools import run_cmd, run_subprocess
 from tools.build_params import EESSIBotBuildParams
 from tasks.build import ARG_TYPE_KEY_VALUE, ARG_TYPE_STR_VALUE
@@ -582,9 +582,25 @@ def test_create_pr_comment_with_commit_sha(monkeypatch, mocked_github, github_pr
     assert f"Commit SHA: `{expected_sha}`" in comment.body
 
 
+# Classes mocking PRComment and PRComments classes
+# For use in test_get_build_jobs_status_table
+class MockPRComment:
+    def __init__(self, body, html_url):
+        self.body = body
+        self.html_url = html_url
+
+
+class MockPRComments:
+    def __init__(self, comments):
+        self._comments = comments
+
+    def list(self):
+        return self._comments
+
+
 @pytest.mark.repo_name("EESSI/software-layer")
 @pytest.mark.pr_number(1)
-def test_request_bot_build_issue_comments(monkeypatch):
+def test_get_build_jobs_status_table(monkeypatch):
     """Tests that request_bot_build_issue_comments extracts commit SHA."""
     from tools import config as build_config
     original_read_config = build_config.read_config
@@ -595,13 +611,6 @@ def test_request_bot_build_issue_comments(monkeypatch):
 
     monkeypatch.setattr('tasks.build.config.read_config', mock_read_config)
 
-    # Mock the GitHub token
-    token_mock = Mock()
-    token_mock.token = 'mock-token'
-    monkeypatch.setattr('tasks.build.github.token', lambda: token_mock)
-    monkeypatch.setattr('tasks.build.github.get_instance', lambda: Mock())
-
-    # Mock the response from the GitHub API
     comment_body = "\n".join([
         "New job on instance `pytest` for repository `EESSI/software-layer`",
         "Building on: `x86_64/generic`",
@@ -612,17 +621,10 @@ def test_request_bot_build_issue_comments(monkeypatch):
         "|----------|----------|------------------------|",
         "|Jan 01 00:00:00 UTC 2025|finished|SUCCESS|",
     ])
-    response_mock = Mock()
-    response_mock.json.return_value = [{'body': comment_body, 'html_url': 'https://example.com'}]
-    response_mock.links = {}
-    response_mock.headers = {
-        'X-RateLimit-Reset': '0',
-        'X-RateLimit-Limit': '5000',
-        'X-RateLimit-Remaining': '4999',
-    }
-    monkeypatch.setattr('tasks.build.requests.get', lambda *args, **kwargs: response_mock)
-
-    status_table = request_bot_build_issue_comments('EESSI/software-layer', 1)
+    comments = [MockPRComment(body=comment_body, html_url="https://example.com")]
+    pr_comments = MockPRComments(comments)
+    with patch("tasks.build.create_pr_comments_instance", return_value=pr_comments):
+        status_table = get_build_jobs_status_table("EESSI/software-layer", 1)
 
     assert status_table['commit sha'] == ['abc123']
     assert status_table['result'] == [':grin: SUCCESS']
