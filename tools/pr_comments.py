@@ -434,3 +434,87 @@ def create_pr_comment_instance(repo_name, pr_number, body=None, id=None, comment
     elif git_host == GITLAB:
         return GitLabPRComment(repo_name=repo_name, pr_number=pr_number, body=body, id=id, comment_obj=comment_obj)
     return None
+
+
+class BasePRComments(ABC):
+    """
+    Base class to use for retrieving all comments on a PR, which works differently for GitHub vs. GitLab.
+
+    Args:
+        repo_name (str): Full name of the repository (e.g. 'user/repo')
+        pr_number (int): Pull request number
+    """
+    def __init__(self, repo_name, pr_number):
+        self.repo_name = repo_name
+        self.pr_number = pr_number
+        self._pr_comments = []
+
+    @abstractmethod
+    def _get_comments(self):
+        pass
+
+    def list(self):
+        self._get_comments()
+        return self._pr_comments
+
+
+class GitHubPRComments(BasePRComments):
+    """
+    PRComments class for use with GitHub.
+    """
+    def _get_comments(self):
+        # Create copy of Github instance with lazy loading
+        gh = github.get_instance().withLazy(lazy=True)
+        # Set per_page to 100 (max. value for PR comment retrieval)
+        gh.per_page = 100
+        repo = gh.get_repo(self.repo_name)
+        pr = repo.get_pull(self.pr_number)
+        pr_comments = pr.get_issue_comments()
+
+        self._pr_comments = []
+        for comment in pr_comments:
+            pr_comment = GitHubPRComment(self.repo_name, self.pr_number, comment_obj=comment)
+            self._pr_comments.append(pr_comment)
+        log(f"Loaded {len(self._pr_comments)} comments from PR {self.pr_number} of repo {self.repo_name}")
+
+
+class GitLabPRComments(BasePRComments):
+    """
+    PRComments class for use with GitLab.
+    """
+    def _get_comments(self):
+        gl = gitlab.get_instance()
+        repo = gl.projects.get(self.repo_name, lazy=True)
+        pr = repo.mergerequests.get(self.pr_number, lazy=True)
+        # Use activity_filter to ignore system notes and get only comments
+        # Also set per_page to 100 (max. value for PR comment retrieval)
+        pr_comments = pr.notes.list(get_all=True, per_page=100, activity_filter="only_comments", sort="asc")
+
+        self._pr_comments = []
+        for comment in pr_comments:
+            pr_comment = GitLabPRComment(self.repo_name, self.pr_number, comment_obj=comment)
+            self._pr_comments.append(pr_comment)
+        log(f"Loaded {len(self._pr_comments)} comments from PR {self.pr_number} of repo {self.repo_name}")
+
+
+# Type for subclasses of BasePRComments
+PRComments = Union[GitHubPRComments, GitLabPRComments]
+
+
+def create_pr_comments_instance(repo_name, pr_number):
+    """
+    Creates a PRComments instance for the configured Git hosting platform.
+
+    Args:
+        repo_name (string): The name of the repository
+        pr_number (int): The number of the pull request in the repository
+
+    Returns:
+        PRComments instance or None
+    """
+    git_host = get_git_hosting_platform()
+    if git_host == GITHUB:
+        return GitHubPRComments(repo_name=repo_name, pr_number=pr_number)
+    elif git_host == GITLAB:
+        return GitLabPRComments(repo_name=repo_name, pr_number=pr_number)
+    return None
