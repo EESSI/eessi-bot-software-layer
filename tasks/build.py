@@ -486,9 +486,21 @@ def validate_args(args, allowed_patterns, arg_type=ARG_TYPE_KEY_VALUE):
                 # (e.g. value: '')
                 matched_empty_value = False
                 for pattern in allowed_patterns:
-                    pat_key_re = pattern.get('key', '')
-                    val_re = pattern.get('value', '')
-                    if re.fullmatch(pat_key_re, key) and re.fullmatch(val_re, ''):
+                    pat_key_re = pattern.get('key')
+                    if pat_key_re is None or len(pat_key_re) == 0:
+                        # 'key' is missing or empty in the allowed pattern (typo in configuration?)
+                        log(f"{fn}(): allowed pattern {pattern} is missing a non-empty 'key', ignoring it")
+                        continue
+                    if not re.fullmatch(pat_key_re, key):
+                        # key in our pair doesn't match the pattern
+                        continue
+                    val_re = pattern.get('value')
+                    if val_re is None:
+                        # 'value' is missing in the allowed pattern,
+                        # even though its 'key' pattern matched (typo in configuration?)
+                        log(f"{fn}(): allowed pattern {pattern} matching key '{key}' is missing 'value', ignoring it")
+                        continue
+                    if re.fullmatch(val_re, ''):
                         matched_empty_value = True
                         break
                 if matched_empty_value:

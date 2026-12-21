@@ -683,6 +683,29 @@ class TestValidateArgs:
         assert accepted == []
         assert rejected == ["SKIP_TESTS=yes"]
 
+    def test_job_env_vars_empty_value_allowed_by_pattern(self):
+        # An empty value (e.g. 'SKIP_TESTS=' to unset a variable) is only
+        # accepted when an allowed pattern explicitly allows it via its
+        # 'value' regex matching the empty string.
+        patterns = [{"key": "^SKIP_TESTS$", "value": ""}]
+        accepted, rejected = validate_args(["SKIP_TESTS="], patterns, arg_type=ARG_TYPE_KEY_VALUE)
+        assert accepted == ["SKIP_TESTS="]
+        assert rejected == []
+
+    def test_job_env_vars_empty_value_malformed_patterns_ignored(self):
+        # Malformed allowed patterns (missing/empty 'key', typo'd field names,
+        # matching 'key' but no 'value') must be ignored rather than allowing
+        # an empty value through.
+        patterns = [
+            {},
+            {"key": "", "value": ""},
+            {"valeu": "SKIP_TESTS"},
+            {"key": "^SKIP_TESTS$"},
+        ]
+        accepted, rejected = validate_args(["SKIP_TESTS="], patterns, arg_type=ARG_TYPE_KEY_VALUE)
+        assert accepted == []
+        assert rejected == ["SKIP_TESTS="]
+
     def test_job_env_vars_multiword_equals_form(self):
         patterns = [
             {"key": "EB_ARGS", "value": "--from-pr[= ][0-9]+"},
