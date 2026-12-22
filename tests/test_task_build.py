@@ -28,14 +28,12 @@ from datetime import datetime
 import pytest
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from tasks.build import Job, create_pr_comment, get_build_jobs_status_table
 from tools import run_cmd, run_subprocess
 from tools.build_params import EESSIBotBuildParams
 from tasks.build import (
-    ARG_TYPE_KEY_VALUE, ARG_TYPE_STR_VALUE, EXPORT_VARS_FILE, Job,
-    check_allowed_args_config, check_argument_unit, check_patterns_wellformed, create_pr_comment,
-    get_allowed_args, pair_tokens, prepare_export_vars_file, request_bot_build_issue_comments,
-    validate_args,
+    ARG_TYPE_KEY_VALUE, ARG_TYPE_STR_VALUE, EXPORT_VARS_FILE, Job, check_allowed_args_config, check_argument_unit,
+    check_patterns_wellformed, create_pr_comment, get_allowed_args, get_build_jobs_status_table, pair_tokens,
+    prepare_export_vars_file, validate_args,
 )
 from tools.event_info import GitHubEventInfo
 from tools.job_metadata import create_metadata_file, read_metadata_file
@@ -607,7 +605,7 @@ class MockPRComments:
 @pytest.mark.repo_name("EESSI/software-layer")
 @pytest.mark.pr_number(1)
 def test_get_build_jobs_status_table(monkeypatch):
-    """Tests that request_bot_build_issue_comments extracts commit SHA."""
+    """Tests that get_build_jobs_status_table extracts commit SHA."""
     from tools import config as build_config
     original_read_config = build_config.read_config
 
