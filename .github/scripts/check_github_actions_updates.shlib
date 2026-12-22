@@ -1,0 +1,58 @@
+# This file is part of the EESSI build-and-deploy bot,
+# see https://github.com/EESSI/eessi-bot-software-layer
+#
+# Shell library with helper functions for the GitHub Actions update checks
+# performed by .github/workflows/check_github_actions_updates.yml; the
+# workflow sources this file, it is not meant to be executed directly.
+#
+# license: GPLv2
+
+# list all distinct 'uses:' lines in the workflows, normalized to
+#   uses: <action>@<ref>[ # <comment>]
+# - leading whitespace and list dashes ('- uses:') are removed, so
+#   identical references with different indentation are deduplicated
+# - local ('./...') and Docker ('docker://...') references are
+#   excluded, as they are not GitHub repositories
+uses_list() {
+    grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/ \
+        | sed -E 's/^[[:space:]]*(-[[:space:]]+)?//' \
+        | grep -vE '^uses: *(\./|docker://)' \
+        | sort -u
+}
+
+# read normalized 'uses:' lines from stdin and print one line per
+# input, with the following fields separated by '|':
+#   <action>|<owner/repo>|<reference>|<pinned SHA>|<version tag>|<raw line>
+# fields are empty if the corresponding part is absent; '<raw line>'
+# is the unmodified input line, for use in messages
+# ('|' as separator keeps empty fields intact when reading with
+# IFS='|'; it does not occur in practice in 'uses:' lines)
+uses_parse() {
+    local line action repo reference sha tag
+    while IFS= read -r line; do
+        # each sed call prints its result only when the line matches
+        action=$(sed -nE 's|^uses: *([^ @]+)@.*|\1|p' <<<"${line}")
+        reference=$(sed -nE 's|^uses: *[^ @]+@([^ ]+).*|\1|p' <<<"${line}")
+        sha=$(sed -nE 's|^uses: *[^ @]+@([0-9a-f]{40}).*|\1|p' <<<"${line}")
+        tag=$(sed -nE 's|.*# *(v[0-9][^ ]*).*|\1|p' <<<"${line}")
+        # reduce paths like github/codeql-action/upload-sarif to owner/repo
+        repo=$(cut -d'/' -f1,2 <<<"${action}")
+        printf '%s|%s|%s|%s|%s|%s\n' \
+            "${action}" "${repo}" "${reference}" "${sha}" "${tag}" "${line}"
+    done
+}
+
+# entries that cannot be checked are neither silently ignored nor
+# treated as failures: log a warning (visible in the step log) and
+# collect them in ${skipped}, so they show up in the report under
+# 'Skipped'; sets the variable in the calling shell
+uses_skip() {
+    echo "WARNING: $1, skipping"
+    skipped+="- $1"$'\n'
+}
+
+# each entry collected via uses_skip ends with a newline; remove the
+# last one, so a report section does not end with a blank line
+uses_trim() {
+    eval "${1}=\${${1}%\$'\\n'}"
+}

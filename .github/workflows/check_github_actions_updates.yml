@@ -1,0 +1,237 @@
+# NOTE this workflow only reports via a GitHub issue; Dependabot or Renovate
+# could take over the newer-releases check (opening PRs instead), but the
+# pinning and SHA/tag consistency checks would still be needed
+name: Check need for GitHub Actions updates
+
+on:
+  # run once per week (Mondays, 07:00 UTC)
+  schedule:
+    - cron: '0 7 * * 1'
+  # allow manual triggering
+  workflow_dispatch:
+  # temporary addition to trigger workflow before it gets merged into develop
+  pull_request:
+    paths:
+      - .github/workflows/check_github_actions_updates.yml
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    env:
+      REPORT: ${{ github.workspace }}/update_report.md
+      TITLE: "GitHub Actions updates available (automated weekly check)"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # nothing is pushed, so don't keep the token in .git/config
+          persist-credentials: false
+
+      - name: Prepare report file
+        run: |
+          # start with a fresh report file
+          : > "${REPORT}"
+
+      - name: Check that all actions are pinned to a full commit SHA
+        id: pinning-check
+        run: |
+          source .github/scripts/check_github_actions_updates.shlib
+          findings=""
+          skipped=""
+          while IFS='|' read -r action repo reference pinned_sha tag uses_line; do
+            if [ -z "${action}" ]; then
+              uses_skip "\`${uses_line}\`: could not parse"
+              continue
+            fi
+            # references like branch or tag names are mutable: what they point
+            # to can change at any time; only a full 40-character commit SHA
+            # guarantees that the workflow always runs the exact same code
+            if ! grep -qE '^[0-9a-f]{40}$' <<<"${reference}"; then
+              findings+="- \`${action}\` is referenced via mutable \`${reference}\`,"
+              findings+=" not pinned to a full commit SHA"$'\n'
+            fi
+          done < <(uses_list | uses_parse)
+
+          uses_trim findings
+          uses_trim skipped
+          # NOTE on the here-documents below:
+          # - keep their content and the closing 'EOF' at this block's base
+          #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
+          #   Indenting further adds spaces to the report or breaks the heredoc.
+          # - use '~~~' for code fences, not backticks: in an unquoted heredoc
+          #   backticks are command substitution (backticks inside expanded
+          #   variables are fine).
+          # - every block starts with an empty line, so it is separated from
+          #   whatever was written before.
+          cat <<EOF >> "${REPORT}"
+
+          ### Pinning of GitHub Actions to full commit SHAs
+
+          **Not pinned to a full commit SHA:**
+
+          ${findings:-none}
+
+          **Skipped (could not check):**
+
+          ${skipped:-none}
+          EOF
+
+          if [ -n "${findings}" ] || [ -n "${skipped}" ]; then
+            echo "needs_attention=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Check pinned actions for newer releases and SHA/tag mismatches
+        id: versions-check
+        run: |
+          source .github/scripts/check_github_actions_updates.shlib
+          newer=""
+          mismatches=""
+          skipped=""
+          while IFS='|' read -r action repo reference pinned_sha tag uses_line; do
+            # only entries pinned to a SHA can be checked here; anything else
+            # is reported by the pinning check step above
+            [ -z "${pinned_sha}" ] && continue
+            if [ -z "${tag}" ]; then
+              uses_skip "\`${action}\`: no version comment (\`# vX.Y.Z\`) after the SHA"
+              continue
+            fi
+
+            # fetch all tags of the action in one go; the result is reused for
+            # both the SHA/tag check and the release check below (avoids a
+            # second network round-trip per action)
+            if ! tags=$(git ls-remote --tags "https://github.com/${repo}.git"); then
+              uses_skip "\`${action}\`: could not list tags"
+              continue
+            fi
+
+            # determine the commit that the version tag from the comment
+            # points to, so it can be compared with the pinned SHA;
+            # git ls-remote lists annotated tags twice:
+            #   refs/tags/vX.Y.Z     -> the tag object itself
+            #   refs/tags/vX.Y.Z^{}  -> the commit it points to ("peeled")
+            # for lightweight tags both entries are the commit; so prefer the
+            # peeled entry when present and fall back to the plain ref
+            tagged_sha=$(awk -v ref="refs/tags/${tag}" '
+              $2 == ref "^{}" { peeled = $1 }
+              $2 == ref       { plain = $1 }
+              END { print (peeled != "" ? peeled : plain) }' <<<"${tags}")
+            if [ -z "${tagged_sha}" ]; then
+              uses_skip "\`${action}\`: tag ${tag} not found"
+              continue
+            fi
+            if [ "${pinned_sha}" != "${tagged_sha}" ]; then
+              mismatches+="- \`${action}\`: pinned SHA (${pinned_sha})"
+              mismatches+=" differs from commit tagged ${tag} (${tagged_sha})"$'\n'
+            fi
+
+            # determine the latest stable release: of all vX.Y.Z tags, take
+            # the highest in version order ('sort -V' sorts by version, so
+            # v7.10.0 > v7.9.0, unlike a plain sort); pre-release tags such
+            # as v2.0.0-rc.1 and floating tags such as v4 or v4.2 do not
+            # match the pattern and are thus ignored
+            latest_tag=$(awk '{print $2}' <<<"${tags}" \
+              | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
+              | sort -V | tail -1)
+            if [ -z "${latest_tag}" ]; then
+              uses_skip "\`${action}\`: no stable release tag (vX.Y.Z) found"
+              continue
+            fi
+            # report only if the latest tag is really newer than the pinned
+            # one; simply comparing for inequality is not enough, since a
+            # pre-release could be pinned (e.g. v2.0.0-rc.1 vs latest v1.9.0)
+            if [ "${latest_tag}" != "${tag}" ] \
+               && [ "$(printf '%s\n' "${tag}" "${latest_tag}" | sort -V | tail -1)" = "${latest_tag}" ]; then
+              # distinguish minor/patch updates from major version bumps,
+              # as the latter may involve breaking changes; compare only the
+              # major version ('v7' vs 'v8') by cutting at the first dot
+              if [ "${tag%%.*}" = "${latest_tag%%.*}" ]; then
+                update_type="update within same major version"
+              else
+                update_type="major version bump"
+              fi
+              newer+="- \`${action}\`: pinned ${tag}, latest is ${latest_tag} (${update_type})"$'\n'
+            fi
+          done < <(uses_list | uses_parse)
+
+          uses_trim newer
+          uses_trim mismatches
+          uses_trim skipped
+          # NOTE see here-document remarks in the pinning check step
+          cat <<EOF >> "${REPORT}"
+
+          ### Pinned GitHub Actions: newer releases and SHA/tag mismatches
+
+          **Newer releases available:**
+
+          ${newer:-none}
+
+          **Pinned SHA differs from version tag:**
+
+          ${mismatches:-none}
+
+          **Skipped (could not check):**
+
+          ${skipped:-none}
+          EOF
+
+          if [ -n "${newer}" ] || [ -n "${mismatches}" ] || [ -n "${skipped}" ]; then
+            echo "needs_attention=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Add report to workflow run summary
+        run: |
+          # shows the report on the workflow run page
+          cat "${REPORT}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Close issue if all checks passed
+        if: steps.pinning-check.outputs.needs_attention != 'true' &&
+            steps.versions-check.outputs.needs_attention != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "No updates needed."
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ -n "${issue_number}" ]; then
+            gh issue close "${issue_number}" \
+              --comment "All checks passed, closing this issue."
+          fi
+
+      - name: Create or update issue with report
+        if: steps.pinning-check.outputs.needs_attention == 'true' ||
+            steps.versions-check.outputs.needs_attention == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          # NOTE see here-document remarks in the pinning check step above
+          body=$(cat <<EOF
+          # Update report $(date -u +%Y-%m-%d)
+
+          $(cat "${REPORT}")
+
+          ---
+
+          Please also check the [dependency graph](${repo_url}/network/dependencies)
+          for dependencies not covered by this report.
+          EOF
+          )
+          if [ -n "${issue_number}" ]; then
+            gh issue comment "${issue_number}" --body "${body}"
+          else
+            gh issue create --title "${TITLE}" --body "${body}"
+          fi
