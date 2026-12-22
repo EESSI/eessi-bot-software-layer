@@ -557,6 +557,7 @@ def test_create_read_metadata_file(mocked_github, tmp_path):
 @pytest.mark.pr_number(1)
 def test_create_pr_comment_with_commit_sha(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
     """Tests that create_pr_comment includes commit SHA from cloned repo."""
+    import subprocess
     monkeypatch.setattr('tools.pr_comments.github', mocked_github)
 
     # Set up a git repo in tmp_path with a commit
