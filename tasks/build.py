@@ -38,7 +38,8 @@ import tools.filter as tools_filter
 from tools.git import create_git_repository_instance, get_app_name, get_git_hosting_platform, \
     ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS, \
     GIT_HOST_DISPLAY_NAMES
-from tools.pr_comments import ChatLevels, PRCommentInfo, create_comment, create_pr_comments_instance, update_comment
+from tools.pr_comments import ChatLevels, PRCommentInfo, create_comment, create_pr_comment_instance, \
+    create_pr_comments_instance
 from tools.build_params import BUILD_PARAM_ARCH, BUILD_PARAM_ACCEL
 
 # defaults (used if not specified via, eg, 'app.cfg')
@@ -1665,14 +1666,15 @@ def get_work_dirs(job_ids, cfg):
     return work_dirs
 
 
-def cancel_jobs(jobs, user, pr, cfg):
+def cancel_jobs(jobs, user, repo_name, pr_number, cfg):
     """
     Cancels the given build jobs.
 
     Args:
         jobs (dict): dictionary mapping each job_id to cancel to its work_dir
         user (str): The user who sent the 'bot: cancel' command
-        pr (github.PullRequest.PullRequest): instance representing the pull request
+        repo_name (string): The name of the repository
+        pr_number (int): The number of the pull request in the repository
         cfg (ConfigParser): Instance containing full configuration from app.cfg
 
     Returns:
@@ -1717,7 +1719,8 @@ def cancel_jobs(jobs, user, pr, cfg):
         # Update job status table
         dt = datetime.now(timezone.utc)
         update = f"\n|{dt.strftime('%b %d %X %Z %Y')}|finished|job id `{job_id}` was cancelled|"
-        update_comment(int(pr_comment_id), pr, update)
+        pr_comment = create_pr_comment_instance(repo_name, pr_number, id=int(pr_comment_id))
+        pr_comment.append(update)
 
         cancelled_jobs.append(job_id)
 

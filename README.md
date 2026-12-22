@@ -16,11 +16,6 @@ The bot consists of two main components provided in this repository:
 - An event handler [`eessi_bot_event_handler.py`](eessi_bot_event_handler.py) which receives events from a GitHub repository or GitLab project and acts on them.
 - A job manager [`eessi_bot_job_manager.py`](eessi_bot_job_manager.py) which monitors the Slurm job queue and acts on state changes of jobs submitted by the event handler.
 
-> [!WARNING]
-> **Limited feature support in GitLab**
->
-> Note that GitLab support is currently limited to: the `help`, `build`, `status`, and `show_config` commands; the `bot:deploy` label; the job manager.
-
 ## <a name="prerequisites"></a>Prerequisites
 
 - If setting up the bot for GitHub:
@@ -1329,7 +1324,7 @@ Ideally this is on the same filesystem used by `jobs_base_dir` and `job_ids_dir`
 into the trash bin. If it resides on a different filesystem, the data will be copied.
 
 ```ini
-moved_job_dirs_comment = PR merged! Moved `{job_dirs}` to `{trash_bin_dir}`
+moved_job_dirs_comment = PR {status}! Moved `{job_dirs}` to `{trash_bin_dir}`
 ```
 
 Template that is used by the bot to add a comment to a PR noting down which directories have been
