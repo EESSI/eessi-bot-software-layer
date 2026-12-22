@@ -21,7 +21,6 @@ The bot consists of two main components provided in this repository:
 >
 > Note that GitLab support is currently limited to: the `help`, `build`, `cancel`, and `show_config` commands; the `bot:deploy` label; cleanup when PR is merged/closed; the job manager.
 
-
 ## <a name="prerequisites"></a>Prerequisites
 
 - If setting up the bot for GitHub:
