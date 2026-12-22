@@ -25,23 +25,21 @@ from datetime import datetime, timezone
 import json
 import os
 import re
-import requests
 import shutil
 import string
 import sys
-import time
 
 # Third party imports (anything installed into the local Python environment)
 from pyghee.utils import error, log
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github
-from tools import config, cvmfs_repository, job_metadata, pr_comments, run_cmd
+from tools import config, cvmfs_repository, job_metadata, run_cmd
 import tools.filter as tools_filter
 from tools.git import create_git_repository_instance, get_app_name, get_git_hosting_platform, \
     ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS, \
     GIT_HOST_DISPLAY_NAMES
-from tools.pr_comments import ChatLevels, create_comment
+from tools.pr_comments import ChatLevels, PRCommentInfo, create_comment, create_pr_comment_instance, \
+    create_pr_comments_instance
 from tools.build_params import BUILD_PARAM_ARCH, BUILD_PARAM_ACCEL
 
 # defaults (used if not specified via, eg, 'app.cfg')
@@ -700,7 +698,7 @@ def comment_download_pr(base_repo_name, pr_number, download_pr_exit_code, downlo
         else:
             download_comment = f"```{download_pr_error}```"
 
-        download_comment = pr_comments.create_comment(
+        download_comment = create_comment(
             repo_name=base_repo_name, pr_number=pr_number, comment=download_comment, req_chatlevel=ChatLevels.MINIMAL
             )
         if download_comment:
@@ -1302,7 +1300,7 @@ def submit_build_jobs(event_info, action_filter, build_params):
         git_host = get_git_hosting_platform(cfg)
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
-        pr_comment_info = pr_comments.PRCommentInfo(git_host, repo_name, pr_number, pr_comment.id)
+        pr_comment_info = PRCommentInfo(git_host, repo_name, pr_number, pr_comment.id)
 
         # create _bot_job<jobid>.metadata file in the job's working directory
         job_metadata.create_metadata_file(job, job_id, pr_comment_info)
@@ -1341,11 +1339,11 @@ def check_build_permission(event_info):
     if build_labeler not in build_permission.split():
         log(f"{fn}(): account '{build_labeler}' is not authorized to build")
         no_build_permission_comment = buildenv.get(config.BUILDENV_SETTING_NO_BUILD_PERMISSION_COMMENT)
-        pr_comments.create_comment(repo_name,
-                                   pr_number,
-                                   no_build_permission_comment.format(git_hosting_platform=git_host_display_name,
-                                                                      build_labeler=build_labeler),
-                                   ChatLevels.MINIMAL)
+        create_comment(repo_name,
+                       pr_number,
+                       no_build_permission_comment.format(git_hosting_platform=git_host_display_name,
+                                                          build_labeler=build_labeler),
+                       ChatLevels.MINIMAL)
         return False
     else:
         log(f"{fn}(): account '{build_labeler}' is authorized to build")
@@ -1424,61 +1422,27 @@ class PartialFormatDict(dict):
         return "{" + key + "}"
 
 
-def request_bot_build_issue_comments(repo_name, pr_number):
+def get_build_jobs_status_table(repo_name, pr_number):
     """
-    Query the github API for the issue_comments in a pr.
+    Retrieve and parse the comments on a PR, generating a status table for build jobs.
 
     Args:
         repo_name (string): name of the repository (format USER_OR_ORGANISATION/REPOSITORY)
-        pr_number (int): number og the pr
+        pr_number (int): number of the PR
 
     Returns:
-        status_table (dict): dictionary with 'arch', 'date', 'status', 'url' and 'result'
-            for all the finished builds;
+        status_table (dict): dictionary with 'on arch', 'for arch', 'for repo', 'date',
+            'status', 'url', 'result' and 'commit sha' for all build jobs;
     """
     fn = sys._getframe().f_code.co_name
 
+    cfg = config.read_config()
     status_table = {'on arch': [], 'for arch': [], 'for repo': [], 'date': [], 'status': [], 'url': [],
                     'result': [], 'commit sha': []}
-    cfg = config.read_config()
-    github_section = cfg[config.SECTION_GITHUB]
-    api_timeout = int(github_section.get(config.GITHUB_SETTING_API_TIMEOUT, 10))
 
-    # for loop because github has max 100 items per request.
-    # if the pr has more than 100 comments we need to use per_page
-    # argument at the moment the for loop is for a max of 400 comments could bump this up
-
-    url = f'https://api.github.com/repos/{repo_name}/issues/{pr_number}/comments'
-    all_comments = []
-
-    # call get_instance() to obtain a (new) token (accessible via github.token().token)
-    #   get_instance ensures that the token is renewed if the current one is no
-    #   longer valid or valid for less than 30 minutes
-    _ = github.get_instance()
+    pr_comments = create_pr_comments_instance(repo_name, pr_number)
     try:
-        while url:
-            headers = {
-                'Authorization': f'Bearer {github.token().token}',
-                'Accept': 'application/vnd.github+json',
-                'X-GitHub-Api-Version': '2022-11-28'
-            }
-
-            response = requests.get(url, headers=headers, params={'per_page': 100}, timeout=api_timeout)
-            response.raise_for_status()
-
-            all_comments.extend(response.json())
-            # get next URL from Link header in response (we are done if that is empty)
-            url = response.links.get('next', {}).get('url')
-            log(f"{fn}(): more comments? {url!r}")
-            reset_time = int(response.headers.get('X-RateLimit-Reset'))
-            utc_time = datetime.fromtimestamp(reset_time, tz=timezone.utc)
-            time_left = int(reset_time - time.time())
-            log(f"{fn}(): limits with token '{github.token().token[:4]}...':\n"
-                f"    rate limit.: {response.headers.get('X-RateLimit-Limit')}\n"
-                f"    remaining..: {response.headers.get('X-RateLimit-Remaining')}\n"
-                f"    reset limit: {utc_time.strftime('%b %d %I:%M:%S %p UTC %Y')} (in {time_left} seconds)\n"
-                )
-
+        all_comments = pr_comments.list()
     except Exception as err:
         log(f"{fn}(): obtaining comments for PR {pr_number} in repo {repo_name!r} failed: {err}")
         return status_table
@@ -1489,7 +1453,7 @@ def request_bot_build_issue_comments(repo_name, pr_number):
         accelerator_fmt = submitted_job_comments_section[config.SUBMITTED_JOB_COMMENTS_SETTING_WITH_ACCELERATOR]
         instance_repo_fmt = submitted_job_comments_section[config.SUBMITTED_JOB_COMMENTS_SETTING_INSTANCE_REPO]
         instance_repo_re = template_to_regex(instance_repo_fmt)
-        comment_body = comment['body'].split('\n')
+        comment_body = comment.body.split('\n')
         instance_repo_match = re.match(instance_repo_re, comment_body[0])
         # Check if this body starts with an initial comment from the bot (first item is always the instance + repo
         # it is building for)
@@ -1582,7 +1546,7 @@ def request_bot_build_issue_comments(repo_name, pr_number):
                     commit_sha = ''
 
             # get date, status, url and result from the markdown table
-            comment_table = comment['body'][comment['body'].find('|'):comment['body'].rfind('|')+1]
+            comment_table = comment.body[comment.body.find('|'):comment.body.rfind('|')+1]
 
             # Convert markdown table to a dictionary
             lines = comment_table.split('\n')
@@ -1606,7 +1570,7 @@ def request_bot_build_issue_comments(repo_name, pr_number):
                 if row['job status'] == 'finished':
                     date = row['date']
                     status = row['job status']
-                    url = comment['html_url']
+                    url = comment.html_url
                     if 'FAILURE' in row['comment']:
                         result = ':cry: FAILURE'
                     elif 'SUCCESS' in row['comment']:
@@ -1620,7 +1584,7 @@ def request_bot_build_issue_comments(repo_name, pr_number):
                     # It is useful to know a job is submitted, running, etc
                     date = row['date']
                     status = row['job status']
-                    url = comment['html_url']
+                    url = comment.html_url
                     result = row['comment']
                 else:
                     # Don't do anything for the test line for now - we might add an extra entry to the status
@@ -1755,7 +1719,7 @@ def cancel_jobs(jobs, user, repo_name, pr_number, cfg):
         # Update job status table
         dt = datetime.now(timezone.utc)
         update = f"\n|{dt.strftime('%b %d %X %Z %Y')}|finished|job id `{job_id}` was cancelled|"
-        pr_comment = pr_comments.create_pr_comment_instance(repo_name, pr_number, id=int(pr_comment_id))
+        pr_comment = create_pr_comment_instance(repo_name, pr_number, id=int(pr_comment_id))
         pr_comment.append(update)
 
         cancelled_jobs.append(job_id)
