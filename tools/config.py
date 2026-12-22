@@ -218,7 +218,7 @@ def check_cfg_settings(req_settings, path="app.cfg"):
         None (implicitly)
     """
     # TODO argument path is not being used
-    cfg = read_config()
+    cfg = read_config(path)
     git_host = get_git_hosting_platform(cfg)
     # iterate over keys in req_settings which correspond to sections ([name])
     # in the configuration file (.ini format)
