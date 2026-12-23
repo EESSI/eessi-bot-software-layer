@@ -506,6 +506,7 @@ def test_check_build_filters_multi_cc_accel_with_on():
     }
     assert action_filter.check_build_filters(matching_context) is True
 
+
 def test_check_build_filters_multi_cc_accel_without_on():
     """Tests for build commands without 'on:' (arch and accel taken from 'for:')
     and 'for:' (with accel part using multiple values) and contexts with and
