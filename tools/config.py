@@ -23,7 +23,9 @@ import sys
 # (none yet)
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from .git import get_git_hosting_platform, SUPPORTED_GIT_HOSTS
+# Note: 'tools.git' imports from this module, so we must not import from
+# 'tools.git' at module level here to avoid a circular import;
+# get_git_hosting_platform/SUPPORTED_GIT_HOSTS are imported locally where needed.
 from .logging import error
 
 # define configuration constants
@@ -218,6 +220,8 @@ def check_cfg_settings(req_settings, path="app.cfg"):
         None (implicitly)
     """
     # TODO argument path is not being used
+    from .git import get_git_hosting_platform, SUPPORTED_GIT_HOSTS
+
     cfg = read_config()
     git_host = get_git_hosting_platform(cfg)
     # iterate over keys in req_settings which correspond to sections ([name])

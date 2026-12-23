@@ -491,22 +491,59 @@ def test_check_build_filters():
     assert action_filter.check_build_filters(non_matching_context) is False
 
 
-def test_check_build_filters_multi_cc_accel():
-    """Test that an accelerator filter listing multiple CUDA compute capabilities
-    (e.g. 'accel:nvidia/cc70+nvidia/cc80+nvidia/cc90') matches a context whose
-    accelerator is one of the listed values"""
-    action_filter = EESSIBotActionFilter(
-        "arch:aarch64/neoverse_v1 inst:AWS repo:eessi-2023.06 accel:nvidia/cc70+nvidia/cc80+nvidia/cc90"
-    )
+def test_check_build_filters_multi_cc_accel_with_on():
+    """Tests for build commands with 'on:' (without accel) and 'for:' (with accel using
+    multiple values) and contexts with and without an accelerator."""
+    from tools.commands import EESSIBotCommand
 
-    # Context with an accelerator that is one of the listed values
+    bot_command = EESSIBotCommand("build inst:AWS repo:eessi-2025.06 on:arch=neoverse_v1 for:accel=cc70+cc90")
+    # there should be no accelerator component in the filter because build command has 'on:'
+    action_filter = bot_command.action_filters
+
+    # Context with an accelerator should fail because filter has no 'accelerator' component
     matching_context = {
-        FILTER_COMPONENT_ARCH: "linux/aarch64/neoverse_v1",
+        FILTER_COMPONENT_ARCH: "neoverse_v1",
         FILTER_COMPONENT_INST: "AWS",
-        FILTER_COMPONENT_REPO: "eessi-2023.06",
-        FILTER_COMPONENT_ACCEL: "nvidia/cc80"
+        FILTER_COMPONENT_REPO: "eessi-2025.06",
+        FILTER_COMPONENT_ACCEL: "cc70"
+    }
+    assert action_filter.check_build_filters(matching_context) is False
+
+    # Context without accelerator should succeed (cross-compilation case)
+    matching_context = {
+        FILTER_COMPONENT_ARCH: "neoverse_v1",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2025.06"
     }
     assert action_filter.check_build_filters(matching_context) is True
+
+def test_check_build_filters_multi_cc_accel_without_on():
+    """Tests for build commands without 'on:' (arch and accel taken from 'for:')
+    and 'for:' (with accel part using multiple values) and contexts with and
+    without an accelerator."""
+    from tools.commands import EESSIBotCommand
+
+    bot_command = EESSIBotCommand("build inst:AWS repo:eessi-2025.06 for:arch=neoverse_v1,accel=cc70+cc90")
+    # there should be an accelerator component in the filter because build command has no 'on:'
+    action_filter = bot_command.action_filters
+
+    # Context with an accelerator that is only one of the listed values
+    matching_context = {
+        FILTER_COMPONENT_ARCH: "neoverse_v1",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2025.06",
+        FILTER_COMPONENT_ACCEL: "cc70"
+    }
+    assert action_filter.check_build_filters(matching_context) is False
+
+    # Context without an accelerator should fail too because build command indirectly specifies it and without 'on:'
+    # we don't do cross-compilation
+    matching_context = {
+        FILTER_COMPONENT_ARCH: "neoverse_v1",
+        FILTER_COMPONENT_INST: "AWS",
+        FILTER_COMPONENT_REPO: "eessi-2025.06"
+    }
+    assert action_filter.check_build_filters(matching_context) is False
 
 
 def test_duplicate_action_filter_component_rejected():
