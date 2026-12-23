@@ -360,13 +360,6 @@ class EESSIBotActionFilter:
           stripped and '-' is replaced with '/'
         - for the accelerator component, '=' is replaced with '/'
 
-        For the accelerator component, a filter value may specify multiple
-        alternatives separated by '+' (e.g. 'nvidia/cc70+nvidia/cc80'); such
-        a value matches if any of the alternatives equals the normalized
-        context value. This supports, for example, building for multiple CUDA
-        compute capabilities when no 'on:' argument was provided and the
-        'for:' argument doubles as the action filter.
-
         Args:
             component (string): one of FILTER_COMPONENTS
             filter_value (string): value of the filter for this component
@@ -377,8 +370,6 @@ class EESSIBotActionFilter:
             (bool): True if the filter value matches the context value
         """
         context_value = EESSIBotActionFilter.normalize_context_value(component, raw_context_value)
-        if component == FILTER_COMPONENT_ACCEL:
-            return any(alternative == context_value for alternative in filter_value.split('+'))
         return filter_value == context_value
 
     def check_build_filters(self, context):
