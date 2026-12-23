@@ -19,7 +19,6 @@
 #
 
 # Standard library imports
-import re
 import sys
 from datetime import datetime, timezone
 
@@ -631,7 +630,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         app_name = get_app_name(self.cfg)
         if bot_command.action_filters is not None:
             instance_patterns = bot_command.action_filters.get_filter_by_component(FILTER_COMPONENT_INST)
-            if not all(re.search(pattern, app_name) for pattern in instance_patterns):
+            if not all(pattern == app_name for pattern in instance_patterns):
                 self.log(f"instance '{app_name}' does not match filter(s) {instance_patterns}, ignoring 'status'")
                 return f"\n  - instance `{app_name}` does not match the instance filter, ignoring command"
 

@@ -33,13 +33,16 @@ EVENT_INFO = GitHubEventInfo({'type': 'issue_comment',
 
 @pytest.mark.parametrize("cmd, expect_comment", [
     ("status", True),
+    # exact instance name matches --> command handled
     ("status instance:my-bot", True),
-    ("status instance:my", True),
+    # partial instance name does not match (exact matching, no regex/partial match)
+    ("status instance:my", False),
+    ("status instance:my-bot-1", False),
     ("status instance:other-bot", False),
     ("status architecture:x86_64/intel/haswell", True),
     ("status last_build", True),
     ("status last_build instance:my-bot", True),
-    ("status last_build instance:my", True),
+    ("status last_build instance:my", False),
     ("status last_build instance:other-bot", False),
     ("status last_build architecture:x86_64/intel/haswell", True),
 ])
