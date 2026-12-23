@@ -536,6 +536,28 @@ def test_check_build_filters_multi_cc_accel_without_on():
     assert action_filter.check_build_filters(non_matching_context) is False
 
 
+@pytest.mark.parametrize("component,filter_value,context_value", [
+    (FILTER_COMPONENT_INST, "aws", "aws-south"),
+    (FILTER_COMPONENT_ARCH, "cascade", "x86_64/intel/cascadelake"),
+    (FILTER_COMPONENT_ARCH, "x86", "x86_64/intel/cascadelake"),
+    (FILTER_COMPONENT_ACCEL, "cc70", "nvidia/cc70"),
+    (FILTER_COMPONENT_REPO, "eessi", "eessi-2023.06"),
+    (FILTER_COMPONENT_REPO, "2025", "eessi-2025.06"),
+])
+def test_partial_value_does_not_match(component, filter_value, context_value):
+    """Filter values must match the context value exactly for every action
+    filter component; a filter value that is only part of the context value
+    does not match"""
+    af = EESSIBotActionFilter(f"{component}:{filter_value}")
+    context = {component: context_value}
+    assert af.check_filters(context, [component]) is False
+
+    # sanity check: identical values do match
+    af = EESSIBotActionFilter(f"{component}:{filter_value}")
+    context = {component: filter_value}
+    assert af.check_filters(context, [component]) is True
+
+
 def test_duplicate_action_filter_component_rejected():
     """Specifying multiple values for the same action filter component requires
     OR matching, which is not supported and hence rejected"""
