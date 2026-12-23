@@ -330,30 +330,19 @@ def test_match_architecture_syntax_slash(arch_filter_slash_syntax):
     assert expected == actual
 
     context = {"architecture": "x86_64-intel-cascadelake"}
-    expected = True
+    expected = False
     actual = arch_filter_slash_syntax.check_filters(context, components)
     assert expected == actual
 
-
-@pytest.fixture
-def arch_filter_dash_syntax():
-    af = EESSIBotActionFilter("")
-    component = 'arch'
-    value = 'x86_64-intel-cascadelake'
-    af.add_filter(component, value)
-    yield af
-
-
-def test_match_architecture_syntax_dash(arch_filter_dash_syntax):
     components = [FILTER_COMPONENT_ARCH]
     context = {"architecture": "x86_64-intel-cascadelake"}
-    expected = True
-    actual = arch_filter_dash_syntax.check_filters(context, components)
+    expected = False
+    actual = arch_filter_slash_syntax.check_filters(context, components)
     assert expected == actual
 
     context = {"architecture": "x86_64/intel-cascadelake"}
-    expected = True
-    actual = arch_filter_dash_syntax.check_filters(context, components)
+    expected = False
+    actual = arch_filter_slash_syntax.check_filters(context, components)
     assert expected == actual
 
 
@@ -374,7 +363,7 @@ def test_match_accelerator_syntax_slash(accel_filter_slash_syntax):
     assert expected == actual
 
     context = {"accelerator": "nvidia=cc70"}
-    expected = True
+    expected = False
     actual = accel_filter_slash_syntax.check_filters(context, components)
     assert expected == actual
 
@@ -383,7 +372,7 @@ def test_match_accelerator_syntax_slash(accel_filter_slash_syntax):
 def accel_filter_equal_syntax():
     af = EESSIBotActionFilter("")
     component = 'accel'
-    value = 'amd=gfx90a'
+    value = 'amd/gfx90a'
     af.add_filter(component, value)
     yield af
 
@@ -391,7 +380,7 @@ def accel_filter_equal_syntax():
 def test_match_accelerator_syntax_equal(accel_filter_equal_syntax):
     components = [FILTER_COMPONENT_ACCEL]
     context = {"accelerator": "amd=gfx90a"}
-    expected = True
+    expected = False
     actual = accel_filter_equal_syntax.check_filters(context, components)
     assert expected == actual
 
@@ -617,15 +606,15 @@ def test_clear_all():
 
 
 def test_architecture_filter_normalization():
-    """Test that architecture filters are normalized (replacing all - with /)"""
+    """Test that architecture filters are not normalized (e.g, replacing all - with /)"""
     action_filter = EESSIBotActionFilter("arch:x86_64-intel-haswell")
-    assert action_filter.get_filter_by_component(FILTER_COMPONENT_ARCH) == ['x86_64/intel/haswell']
+    assert action_filter.get_filter_by_component(FILTER_COMPONENT_ARCH) == ['x86_64-intel-haswell']
 
     # Test matching with normalized value - only check architecture component
     context = {
         FILTER_COMPONENT_ARCH: "x86_64/intel/haswell"
     }
-    assert action_filter.check_filters(context, [FILTER_COMPONENT_ARCH]) is True
+    assert action_filter.check_filters(context, [FILTER_COMPONENT_ARCH]) is False
 
 
 def test_job_env_vars_alias_resolves_to_exportvariable():

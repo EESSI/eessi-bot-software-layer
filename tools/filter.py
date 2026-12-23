@@ -186,14 +186,6 @@ class EESSIBotActionFilter:
                 log(msg)
                 raise EESSIBotActionFilterError(msg)
             log(f"processing component {component}")
-            # replace '-' with '/' in value when using 'architecture' filter
-            #   component (done to make sure that values are comparable)
-            if full_component == FILTER_COMPONENT_ARCH:
-                value = value.replace('-', '/')
-            # replace '=' with '/' in value when using 'accelerator' filter
-            #   component (done to make sure that values are comparable)
-            if full_component == FILTER_COMPONENT_ACCEL:
-                value = value.replace('=', '/')
             self.action_filters.append(Filter(full_component, value))
         else:
             msg = COMPONENT_UNKNOWN.format(component=component, value=value)
@@ -337,40 +329,7 @@ class EESSIBotActionFilter:
         Returns:
             (string): normalized context value
         """
-        if component == FILTER_COMPONENT_ARCH:
-            if context_value.startswith('linux'):
-                # strip leading OS name from architecture string
-                context_value = '/'.join(context_value.split('/')[1:])
-            # replace '-' with '/' in architecture string
-            context_value = context_value.replace('-', '/')
-        if component == FILTER_COMPONENT_ACCEL:
-            # replace '=' with '/' in accelerator string
-            context_value = context_value.replace('=', '/')
         return context_value
-
-    @staticmethod
-    def check_filter_for_component(component, filter_value, raw_context_value):
-        """
-        Checks whether a filter value matches a (raw) context value for the
-        given component.
-
-        The context value is normalized first so that it is comparable to the
-        filter value (which is already normalized when the filter is created):
-        - for the architecture component, a leading OS name (e.g. 'linux/') is
-          stripped and '-' is replaced with '/'
-        - for the accelerator component, '=' is replaced with '/'
-
-        Args:
-            component (string): one of FILTER_COMPONENTS
-            filter_value (string): value of the filter for this component
-            raw_context_value (string): value of the component in the context,
-                as provided by the context (not yet normalized)
-
-        Returns:
-            (bool): True if the filter value matches the context value
-        """
-        context_value = EESSIBotActionFilter.normalize_context_value(component, raw_context_value)
-        return filter_value == context_value
 
     def check_build_filters(self, context):
         """
@@ -465,7 +424,7 @@ class EESSIBotActionFilter:
                 #   filter_values is guaranteed to hold exactly one value here
                 filter_value = filter_values[0]
                 # TODO should we support both pattern matching and exact matching via the configuration?
-                if not self.check_filter_for_component(component, filter_value, context_value):
+                if filter_value != context_value:
                     msg = f"{fn}(): filter value '{filter_value}'"
                     msg += f" does not match context value '{context_value}'"
                     msg += f" for component '{component}';"
@@ -493,7 +452,7 @@ class EESSIBotActionFilter:
                 continue
 
             if af.component in context:
-                if not self.check_filter_for_component(af.component, af.value, context[af.component]):
+                if af.value != context[af.component]:
                     msg = f"{fn}(): filter value '{af.value}'"
                     msg += f" does not match context value '{context[af.component]}'"
                     msg += f" for component '{af.component}';"
