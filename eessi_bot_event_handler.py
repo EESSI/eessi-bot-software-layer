@@ -29,9 +29,8 @@ from pyghee.utils import log
 import waitress
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github
 from tasks.build import cancel_jobs, check_build_permission, get_job_ids, get_node_types, \
-    get_work_dirs, request_bot_build_issue_comments, submit_build_jobs, check_allowed_args_config
+    get_work_dirs, get_build_jobs_status_table, submit_build_jobs, check_allowed_args_config
 from tasks.deploy import deploy_built_artefacts, determine_job_dirs
 from tasks.clean_up import move_to_trash_bin
 from tools import config
@@ -40,7 +39,7 @@ from tools.commands import EESSIBotCommand, EESSIBotCommandError, \
     contains_any_bot_command, get_bot_command, get_supported_commands, ALL_COMMANDS
 from tools.event_info import create_event_info_instance
 from tools.filter import FILTER_COMPONENT_INST
-from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform, GITLAB
+from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform
 from tools.permissions import check_command_permission
 from tools.pr_comments import ChatLevels, create_comment
 
@@ -425,12 +424,6 @@ class EESSIBotSoftwareLayer(PyGHee):
             )
             create_comment(repo_name, pr_number, comment_body, ChatLevels.BASIC)
         elif label == "bot:deploy":
-            if get_git_hosting_platform(self.cfg) == GITLAB:
-                GL_PR_LABELED_NOT_SUPPORTED = "The `bot:deploy` label was added to this MR. " \
-                                              "Deployment is not yet supported on GitLab."
-                create_comment(repo_name, pr_number, GL_PR_LABELED_NOT_SUPPORTED, ChatLevels.BASIC)
-                return
-
             # run function to deploy built artefacts
             deploy_built_artefacts(event_info)
         else:
@@ -621,30 +614,31 @@ class EESSIBotSoftwareLayer(PyGHee):
 
     def handle_bot_command_status(self, event_info, bot_command):
         """
-        Handles bot command 'status [instance:NAME]' by querying the github
-        API for the comments in a pr. If an instance filter is given and it
+        Handles bot command 'status [instance:NAME]' by iterating over the comments
+        on a PR and finding build job comments. If an instance filter is given and it
         does not match the name of this bot instance, the command is ignored.
 
         Args:
-            event_info (dict): event received by event_handler
+            event_info (EventInfo): event received by event_handler
             bot_command (EESSIBotCommand): command to be handled
 
         Returns:
-            (string): list item with a link to the issue comment that was created
-                containing the status overview, or a note that the command is not
-                addressed to this bot instance
+            (string): list item with a link to the comment that was created containing
+                the status overview, or a note that the command is not addressed to
+                this bot instance
         """
         self.log("processing bot command 'status'")
         app_name = get_app_name(self.cfg)
-        instance_patterns = bot_command.action_filters.get_filter_by_component(FILTER_COMPONENT_INST)
-        if not all(re.search(pattern, app_name) for pattern in instance_patterns):
-            self.log(f"instance '{app_name}' does not match filter(s) {instance_patterns}, ignoring 'status'")
-            return f"\n  - instance `{app_name}` does not match the instance filter, ignoring command"
+        if bot_command.action_filters is not None:
+            instance_patterns = bot_command.action_filters.get_filter_by_component(FILTER_COMPONENT_INST)
+            if not all(re.search(pattern, app_name) for pattern in instance_patterns):
+                self.log(f"instance '{app_name}' does not match filter(s) {instance_patterns}, ignoring 'status'")
+                return f"\n  - instance `{app_name}` does not match the instance filter, ignoring command"
 
-        repo_name = event_info['raw_request_body']['repository']['full_name']
-        pr_number = event_info['raw_request_body']['issue']['number']
-        status_table = request_bot_build_issue_comments(repo_name, pr_number)
-        self.log(f"Retrieved status table from issue comments: {status_table}")
+        repo_name = event_info.repo_name
+        pr_number = event_info.pr_number
+        status_table = get_build_jobs_status_table(repo_name, pr_number)
+        self.log(f"Retrieved status table from PR comments: {status_table}")
 
         if 'last_build' in bot_command.general_args:
             # If the bot command is something like 'bot:status =last_build', then only retain the last build for each
@@ -744,7 +738,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         cancelling the jobs.
 
         Args:
-            event_info (dict): event received by event_handler
+            event_info (EventInfo): event received by event_handler
             bot_command (EESSIBotCommand): command to be handled
 
         Returns:
@@ -752,13 +746,9 @@ class EESSIBotSoftwareLayer(PyGHee):
         """
         self.log("processing bot command 'cancel'")
 
-        request_body = event_info["raw_request_body"]
-        repo_name = request_body["repository"]["full_name"]
-        pr_number = request_body["issue"]["number"]
-        user = request_body["comment"]["user"]["login"]
-
-        gh = github.get_instance()
-        pr = gh.get_repo(repo_name).get_pull(pr_number)
+        repo_name = event_info.repo_name
+        pr_number = event_info.pr_number
+        user = event_info.event_triggered_by
 
         # Jobs can only be cancelled by the user who submitted the job
         # -> No need to proceed if user cannot submit jobs
@@ -784,7 +774,7 @@ class EESSIBotSoftwareLayer(PyGHee):
                 log(f"Skipping job {job_id} - not found")
 
         # Cancel jobs
-        cancelled_jobs = cancel_jobs(work_dirs, user, pr, self.cfg)
+        cancelled_jobs = cancel_jobs(work_dirs, user, repo_name, pr_number, self.cfg)
         if len(cancelled_jobs) == 0:
             return "\n  - No jobs were cancelled."
         else:
@@ -833,11 +823,6 @@ class EESSIBotSoftwareLayer(PyGHee):
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
 
-        if get_git_hosting_platform(self.cfg) == GITLAB:
-            GL_PR_CLOSED_NOT_SUPPORTED = "The MR was closed. Job directory cleanup is not yet supported on GitLab."
-            create_comment(repo_name, pr_number, GL_PR_CLOSED_NOT_SUPPORTED, ChatLevels.CHATTY)
-            return
-
         # Detect event and report if PR was merged or closed
         # next value: True -> PR merged, False -> PR closed
         mergedOrClosed = event_info.pr_merged_status
@@ -871,7 +856,7 @@ class EESSIBotSoftwareLayer(PyGHee):
 
             # 4) report move to pull request
             clean_up_comment = self.cfg[config.SECTION_CLEAN_UP][config.CLEAN_UP_SETTING_MOVED_JOB_DIRS_COMMENT]
-            moved_comment = clean_up_comment.format(job_dirs=job_dirs, trash_bin_dir=trash_bin_dir)
+            moved_comment = clean_up_comment.format(job_dirs=job_dirs, status=status, trash_bin_dir=trash_bin_dir)
             issue_comment = create_comment(repo_name, pr_number, moved_comment, ChatLevels.CHATTY)
             return issue_comment
 

@@ -1,0 +1,169 @@
+# NOTE this workflow only reports available updates via a GitHub issue;
+# alternatively, Dependabot or Renovate could replace these checks entirely,
+# opening PRs for updates and security fixes
+name: Check need for smee client container updates
+
+on:
+  # run once per week (Mondays, 06:00 UTC)
+  schedule:
+    - cron: '0 6 * * 1'
+  # allow manual triggering
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    env:
+      REPORT: ${{ github.workspace }}/update_report.md
+      TITLE: "Smee client container updates available (automated weekly check)"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # nothing is pushed, so don't keep the token in .git/config
+          persist-credentials: false
+
+      - name: Check npm packages in containers/ for updates and vulnerabilities
+        id: npm-check
+        working-directory: containers
+        run: |
+          : > "$REPORT"
+          # install exactly what's in the lockfile (as the container build does),
+          # so 'npm outdated' sees the actually installed versions
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund > /dev/null
+
+          outdated=$(npm outdated) || true   # exits 1 when anything is outdated
+          audit_json=$(npm audit --package-lock-only --omit=dev --json) || true
+
+          # jq -e fails the step if the audit itself errored (no metadata in output)
+          vulns=$(jq -e '.metadata.vulnerabilities.total' <<<"$audit_json")
+
+          if [ -n "$outdated" ] || [ "$vulns" -gt 0 ]; then
+            # NOTE on the here-documents below:
+            # - keep their content and the closing 'EOF' at this block's base
+            #   indentation; YAML strips it, so bash sees 'EOF' at column 0.
+            #   Indenting further adds spaces to the report or breaks the heredoc.
+            # - use '~~~' for code fences, not backticks: in an unquoted heredoc
+            #   backticks are command substitution.
+            {
+              cat <<EOF
+
+          ### Outdated or vulnerable npm packages in containers/
+          EOF
+              if [ -n "$outdated" ]; then
+                cat <<EOF
+
+          **Outdated packages:**
+
+          ~~~
+          ${outdated}
+          ~~~
+          EOF
+              else
+                cat <<EOF
+
+          **Outdated packages:** none
+          EOF
+              fi
+              if [ "$vulns" -gt 0 ]; then
+                cat <<EOF
+
+          **Vulnerabilities:**
+
+          ~~~
+          $(npm audit --package-lock-only --omit=dev || true)
+          ~~~
+          EOF
+              else
+                cat <<EOF
+
+          **Vulnerabilities:** none
+          EOF
+              fi
+            } >> "$REPORT"
+            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check pinned container base image for newer release
+        id: base-image-check
+        run: |
+          # -n: only print lines explicitly printed by the script
+          # -E: extended regular expressions
+          # s|...|...|p: substitute and print the result (extracts the digest)
+          pinned_sha=$(sed -nE \
+            's|^FROM node@sha256:([0-9a-f]{64}).*|\1|p' \
+            containers/Dockerfile.smee-client | head -1)
+          latest_sha=$(curl -s \
+            https://hub.docker.com/v2/repositories/library/node/tags/lts-alpine \
+            | jq -r '.digest | split(":")[1]')
+          if [ "${pinned_sha}" != "${latest_sha}" ]; then
+            # NOTE see here-document remarks in the npm packages check step;
+            # backticks for inline code need to be escaped ('\`') here
+            {
+              cat <<EOF
+
+          ### container base image
+
+          - pinned base image (\`node@sha256:${pinned_sha}\`) differs from current \`node:lts-alpine\` (\`sha256:${latest_sha}\`)
+          EOF
+            } >> "$REPORT"
+            echo "updates_found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Add report to workflow run summary
+        run: |
+          # shows the report (if any) on the workflow run page
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close issue if all checks passed
+        if: steps.npm-check.outputs.updates_found != 'true' &&
+            steps.base-image-check.outputs.updates_found != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "No updates needed."
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ -n "${issue_number}" ]; then
+            gh issue close "${issue_number}" \
+              --comment "All checks passed, closing this issue."
+          fi
+
+      - name: Create or update issue with report
+        if: steps.npm-check.outputs.updates_found == 'true' ||
+            steps.base-image-check.outputs.updates_found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 'gh issue list --search' matches loosely, so it may also return
+          # other open issues with similar titles; filter by exact title to
+          # only pick the one this workflow maintains
+          issue_number=$(gh issue list --state open --search "${TITLE} in:title" \
+            --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          # NOTE see here-document remarks in the npm packages check step
+          body=$(cat <<EOF
+          # Update report $(date -u +%Y-%m-%d)
+
+          $(cat "${REPORT}")
+
+          ---
+
+          Please also check the [dependency graph](${repo_url}/network/dependencies)
+          for dependencies not covered by this report.
+          EOF
+          )
+          if [ -n "${issue_number}" ]; then
+            gh issue comment "${issue_number}" --body "${body}"
+          else
+            gh issue create --title "${TITLE}" --body "${body}"
+          fi
