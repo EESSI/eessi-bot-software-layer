@@ -489,9 +489,14 @@ class EESSIBotActionFilter:
 
         # check two: all defined filters have to match the context
         #
-        # we iterate over all defined filters
-        # Skip export variables, job env vars and submit args: they are not action filters
+        # we iterate over all defined filters, but skip:
+        # - those that already matched in check one
+        # - non-action filters (for bot:build), e.g.,export variables, job env vars, job id and submit args
         for af in self.action_filters:
+            if af.component in components:
+                log(f"{fn}(): skipping action filter component {af.component}, has passed checked one")
+                continue
+
             if af.component in NON_ACTION_FILTERS:
                 log(f"{fn}(): skipping non-action filter component {af.component}")
                 continue
