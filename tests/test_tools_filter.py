@@ -558,15 +558,20 @@ def test_partial_value_does_not_match(component, filter_value, context_value):
     assert af.check_filters(context, [component]) is True
 
 
-def test_duplicate_action_filter_component_rejected():
+@pytest.mark.parametrize("component,value1,value2", [
+    (FILTER_COMPONENT_ARCH, 'x86_64/intel/cascadelake', 'x86_64/amd/zen4'),
+    (FILTER_COMPONENT_INST, 'AWS', 'AZURE'),
+    (FILTER_COMPONENT_ACCEL, 'nvidia/cc80', 'amd/gfx90a'),
+    (FILTER_COMPONENT_REPO, 'eessi-2023.06', 'eessi-2025.06'),
+])
+def test_duplicate_action_filter_component_rejected(component, value1, value2):
     """Specifying multiple values for the same action filter component requires
     OR matching, which is not supported and hence rejected"""
-    af = EESSIBotActionFilter("")
-    af.add_filter(FILTER_COMPONENT_ARCH, 'x86_64/intel/cascadelake')
+    filter_string = f"{component}:{value1} {component}:{value2}"
     with pytest.raises(Exception) as err:
-        af.add_filter(FILTER_COMPONENT_ARCH, 'x86_64/amd/zen4')
+        EESSIBotActionFilter(filter_string)
     assert err.type == EESSIBotActionFilterError
-    expected_msg = DUPLICATE_FILTER_COMPONENT.format(component=FILTER_COMPONENT_ARCH, value='x86_64/amd/zen4')
+    expected_msg = DUPLICATE_FILTER_COMPONENT.format(component=component, value=value2)
     assert str(err.value) == expected_msg
 
 
