@@ -183,6 +183,12 @@ class MockCommand():
     # Test 'status' command with last_build arg
     ("status last_build", nullcontext(MockCommand("status", general_args=["last_build"]))),
 
+    # Test 'cancel' command with multiple jobid filters
+    ("cancel jobid:123 jobid:456",
+     nullcontext(MockCommand("cancel",
+                             action_filters=MockActionFilter([("jobid", "123"),
+                                                              ("jobid", "456")])))),
+
     # Test 'build' command
     ("build on:arch=icelake for:arch=x86_64/intel/icelake,accel=nvidia/cc90 repo:eessi.io-2025.06-software",
      nullcontext(MockCommand("build",
