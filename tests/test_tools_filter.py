@@ -701,3 +701,10 @@ def test_multiple_job_env_vars():
     af = EESSIBotActionFilter("job_env_vars:SKIP_TESTS=yes job_env_vars:DEBUG=true")
     actual = af.get_filter_by_component(FILTER_COMPONENT_EXPORT)
     assert actual == ["SKIP_TESTS=yes", "DEBUG=true"]
+
+
+def test_multiple_jobids():
+    from tools.filter import FILTER_COMPONENT_JOBID
+    af = EESSIBotActionFilter("jobid:123 jobid:456")
+    actual = af.get_filter_by_component(FILTER_COMPONENT_JOBID)
+    assert actual == ["123", "456"]
