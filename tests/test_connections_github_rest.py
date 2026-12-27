@@ -25,6 +25,9 @@ GITHUB_API_URL = 'https://github.example.com/api/v3'
 REPO_NAME = 'owner/repo'
 PR_NUMBER = 42
 COMMENT_ID = 1
+APP_ID = 12345
+INSTALLATION_ID = 67890
+TOKEN = 'ghst_abcdefghijklmnopqrstuvwxyz0123456789'
 
 
 class MockResponse:
@@ -164,3 +167,120 @@ def test_get_issue_comment_not_found(monkeypatch):
 
     with pytest.raises(github_rest.APINotFound):
         github_rest.get_issue_comment(REPO_NAME, 12345, api_url=GITHUB_API_URL)
+
+
+# Tests for authenticated requests
+
+def test_list_issue_comments_with_token(monkeypatch, sample_comments):
+    """A provided token is sent as a Bearer token in the Authorization header."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_comments)
+
+    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+
+    github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
+
+    assert len(calls) == 1
+    headers = calls[0][1]['headers']
+    assert headers['Authorization'] == f'Bearer {TOKEN}'
+
+
+def test_list_issue_comments_without_token(monkeypatch, sample_comments):
+    """Without a token no Authorization header is sent."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_comments)
+
+    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+
+    github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+
+    assert len(calls) == 1
+    headers = calls[0][1].get('headers') or {}
+    assert 'Authorization' not in headers
+
+
+# Tests for create_installation_access_token
+
+@pytest.fixture
+def rsa_key_pair():
+    """
+    Generates an RSA key pair for signing/verifying JWTs in the tests.
+
+    Returns a dict with:
+        private_key_pem: PEM-encoded private key (passed to the function under test)
+        public_key: public key object (used to verify the JWT signature)
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_key_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()).decode()
+    return {'private_key_pem': private_key_pem, 'public_key': private_key.public_key()}
+
+
+def decode_and_verify_jwt(jwt_string, public_key):
+    """Decodes and verifies an RS256-signed JWT (as required by the GitHub API)."""
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    def b64url_decode(data):
+        padding_needed = '=' * (-len(data) % 4)
+        return base64.urlsafe_b64decode(data + padding_needed)
+
+    header_b64, payload_b64, signature_b64 = jwt_string.split('.')
+    public_key.verify(b64url_decode(signature_b64),
+                      f'{header_b64}.{payload_b64}'.encode(),
+                      padding.PKCS1v15(), hashes.SHA256())
+    return json.loads(b64url_decode(payload_b64))
+
+
+def test_create_installation_access_token(monkeypatch, rsa_key_pair):
+    """Requests an installation access token via POST, authorized by a signed JWT."""
+    response_data = {'token': TOKEN, 'expires_at': '2027-01-01T00:00:00Z'}
+    calls = []
+
+    def mock_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(response_data)
+
+    monkeypatch.setattr(github_rest.requests, 'post', mock_post)
+
+    result = github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
+                                                          INSTALLATION_ID, api_url=GITHUB_API_URL)
+
+    # response is returned as dict
+    assert result == response_data
+
+    # correct endpoint
+    expected_url = f'{GITHUB_API_URL}/app/installations/{INSTALLATION_ID}/access_tokens'
+    assert calls[0][0] == expected_url
+
+    # request authorized by a JWT signed with the given private key
+    authorization = calls[0][1]['headers']['Authorization']
+    assert authorization.startswith('Bearer ')
+    claims = decode_and_verify_jwt(authorization[len('Bearer '):], rsa_key_pair['public_key'])
+    assert claims['iss'] == str(APP_ID)
+    # expiration must be at most 10 minutes after issuance (GitHub requirement)
+    assert 0 < claims['exp'] - claims['iat'] <= 600
+
+
+def test_create_installation_access_token_error(monkeypatch, rsa_key_pair):
+    """Errors while requesting an installation access token raise APIError."""
+    monkeypatch.setattr(github_rest.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
+
+    with pytest.raises(github_rest.APIError):
+        github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
+                                                     INSTALLATION_ID, api_url=GITHUB_API_URL)

@@ -28,6 +28,7 @@ PROJECT_PATH = 'group%2Fproject'
 MR_NUMBER = 7
 NOTE_ID = 101
 USER_ID = 55
+TOKEN = 'glpat-abcdefghijklmnopqrstuvwxyz0123456789'
 
 
 class MockResponse:
@@ -172,3 +173,69 @@ def test_get_user_not_found(monkeypatch):
 
     with pytest.raises(gitlab_rest.APINotFound):
         gitlab_rest.get_user(GITLAB_API_URL, 999999)
+
+
+# Tests for authenticated requests
+
+def test_list_mr_notes_with_token(monkeypatch, sample_notes):
+    """A provided token is sent in the PRIVATE-TOKEN header."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_notes)
+
+    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+
+    gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, token=TOKEN)
+
+    assert len(calls) == 1
+    headers = calls[0][1]['headers']
+    assert headers['PRIVATE-TOKEN'] == TOKEN
+
+
+def test_list_mr_notes_without_token(monkeypatch, sample_notes):
+    """Without a token no PRIVATE-TOKEN header is sent."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_notes)
+
+    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+
+    gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
+
+    assert len(calls) == 1
+    headers = calls[0][1].get('headers') or {}
+    assert 'PRIVATE-TOKEN' not in headers
+
+
+# Tests for get_current_user
+
+def test_get_current_user(monkeypatch):
+    """The user corresponding to the given token is returned as a dict."""
+    user = {"id": USER_ID, "username": "botuser"}
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(user)
+
+    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+
+    result = gitlab_rest.get_current_user(GITLAB_API_URL, token=TOKEN)
+
+    assert result == user
+    expected_url = f"{GITLAB_API_URL}/user"
+    assert calls[0][0] == expected_url
+    assert calls[0][1]['headers']['PRIVATE-TOKEN'] == TOKEN
+
+
+def test_get_current_user_invalid_token(monkeypatch):
+    """An invalid token (HTTP 401) raises APIError."""
+    monkeypatch.setattr(gitlab_rest.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': '401 Unauthorized'}, status_code=401))
+
+    with pytest.raises(gitlab_rest.APIError):
+        gitlab_rest.get_current_user(GITLAB_API_URL, token='invalid')
