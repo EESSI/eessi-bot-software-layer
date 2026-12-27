@@ -13,7 +13,6 @@ import pytest
 import requests
 
 from connections import gitlab_rest
-from connections.gitlab_rest import APIError, APINotFound
 
 
 # Fictional GitLab instance, mirroring the use of a fictional GitHub
@@ -105,7 +104,7 @@ def test_list_mr_notes_not_found(monkeypatch):
     monkeypatch.setattr(gitlab_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
-    with pytest.raises(APINotFound):
+    with pytest.raises(gitlab_rest.APINotFound):
         gitlab_rest.list_mr_notes(GITLAB_API_URL, 'group/nonexistent', MR_NUMBER)
 
 
@@ -114,7 +113,7 @@ def test_list_mr_notes_other_error(monkeypatch):
     monkeypatch.setattr(gitlab_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '500'}, status_code=500))
 
-    with pytest.raises(APIError):
+    with pytest.raises(gitlab_rest.APIError):
         gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
 
 
@@ -142,7 +141,7 @@ def test_get_mr_note_not_found(monkeypatch):
     monkeypatch.setattr(gitlab_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
-    with pytest.raises(APINotFound):
+    with pytest.raises(gitlab_rest.APINotFound):
         gitlab_rest.get_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, 12345)
 
 
@@ -171,5 +170,5 @@ def test_get_user_not_found(monkeypatch):
     monkeypatch.setattr(gitlab_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
-    with pytest.raises(APINotFound):
+    with pytest.raises(gitlab_rest.APINotFound):
         gitlab_rest.get_user(GITLAB_API_URL, 999999)

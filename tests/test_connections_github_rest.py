@@ -13,7 +13,6 @@ import pytest
 import requests
 
 from connections import github_rest
-from connections.github_rest import APIError, APINotFound
 
 
 # Fictional GitHub Enterprise Server instance, mirroring the use of a
@@ -126,7 +125,7 @@ def test_list_issue_comments_not_found(monkeypatch):
     monkeypatch.setattr(github_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
-    with pytest.raises(APINotFound):
+    with pytest.raises(github_rest.APINotFound):
         github_rest.list_issue_comments('owner/nonexistent', PR_NUMBER, api_url=GITHUB_API_URL)
 
 
@@ -135,7 +134,7 @@ def test_list_issue_comments_other_error(monkeypatch):
     monkeypatch.setattr(github_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Server Error'}, status_code=500))
 
-    with pytest.raises(APIError):
+    with pytest.raises(github_rest.APIError):
         github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
 
 
@@ -163,5 +162,5 @@ def test_get_issue_comment_not_found(monkeypatch):
     monkeypatch.setattr(github_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
-    with pytest.raises(APINotFound):
+    with pytest.raises(github_rest.APINotFound):
         github_rest.get_issue_comment(REPO_NAME, 12345, api_url=GITHUB_API_URL)

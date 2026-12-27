@@ -33,10 +33,6 @@ class APINotFound(APIError):
     """Raised when a request to the GitHub API returns a 404 response."""
 
 
-class APIAuthError(APIError):
-    """Raised when a request to the GitHub API returns a 401 or 403 response."""
-
-
 # Default base URL of the GitHub API (used for github.com)
 DEFAULT_API_URL = "https://api.github.com"
 
@@ -56,8 +52,6 @@ def _map_http_error(status_code):
     """
     if status_code == 404:
         return APINotFound
-    if status_code in (401, 403):
-        return APIAuthError
     return APIError
 
 
@@ -74,7 +68,6 @@ def _get(url, params=None):
 
     Raises:
         APINotFound: if the API returns a 404 response
-        APIAuthError: if the API returns a 401 or 403 response
         APIError: if the API returns any other error response (status >= 400)
     """
     resp = requests.get(url, params=params)
