@@ -19,10 +19,15 @@ specific objects.
 """
 
 # Standard library imports
+import base64
+import json
 import logging
+import time
 
 # Third party imports (anything installed into the local Python environment)
 import requests
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
 
 
 class APIError(Exception):
@@ -33,11 +38,20 @@ class APINotFound(APIError):
     """Raised when a request to the GitHub API returns a 404 response."""
 
 
+class APIAuthError(APIError):
+    """Raised when a request to the GitHub API returns a 401 or 403 response
+    (e.g., invalid or missing credentials, insufficient permissions)."""
+
+
 # Default base URL of the GitHub API (used for github.com)
 DEFAULT_API_URL = "https://api.github.com"
 
 # Maximum value supported by the GitHub API for the 'per_page' argument
 MAX_PER_PAGE = 100
+
+# Validity period of the JWT used to authorize GitHub App requests (in
+# seconds); GitHub requires a maximum of 10 minutes
+JWT_LIFETIME = 600
 
 
 def _map_http_error(status_code):
@@ -52,16 +66,53 @@ def _map_http_error(status_code):
     """
     if status_code == 404:
         return APINotFound
+    if status_code in (401, 403):
+        return APIAuthError
     return APIError
 
 
-def _get(url, params=None):
+def _auth_headers(token):
+    """
+    Determines the HTTP headers for authenticating a request.
+
+    Args:
+        token (string or None): access token to authenticate the request
+
+    Returns:
+        Dictionary of HTTP headers (empty if no token is provided)
+    """
+    if token is None:
+        return {}
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _check_response(method, url, resp):
+    """
+    Checks an API response and raises an exception if it reports an error.
+
+    Args:
+        method (string): HTTP method of the request
+        url (string): URL the request was sent to
+        resp (requests.Response): response to be checked
+
+    Raises:
+        APINotFound: if the API returns a 404 response
+        APIAuthError: if the API returns a 401 or 403 response
+        APIError: if the API returns any other error response (status >= 400)
+    """
+    if resp.status_code >= 400:
+        exc_class = _map_http_error(resp.status_code)
+        raise exc_class(f"{method} {url} failed with status {resp.status_code}")
+
+
+def _get(url, params=None, token=None):
     """
     Performs a GET request and returns the response.
 
     Args:
         url (string): URL to send the request to
         params (dict, optional): query parameters to send with the request
+        token (string, optional): access token to authenticate the request
 
     Returns:
         Response (requests.Response)
@@ -70,10 +121,8 @@ def _get(url, params=None):
         APINotFound: if the API returns a 404 response
         APIError: if the API returns any other error response (status >= 400)
     """
-    resp = requests.get(url, params=params)
-    if resp.status_code >= 400:
-        exc_class = _map_http_error(resp.status_code)
-        raise exc_class(f"GET {url} failed with status {resp.status_code}")
+    resp = requests.get(url, params=params, headers=_auth_headers(token))
+    _check_response("GET", url, resp)
     return resp
 
 
@@ -101,7 +150,40 @@ def _follow_pagination(first_resp):
         resp = _get(next_url)
 
 
-def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=MAX_PER_PAGE):
+def _create_app_jwt(app_id, private_key):
+    """
+    Creates a JWT (JSON Web Token) for authorizing GitHub App requests.
+
+    The JWT is signed with the given private key (RS256 algorithm). Its
+    'iss' claim identifies the GitHub App, and it is valid for a limited
+    period of time (see JWT_LIFETIME).
+
+    Args:
+        app_id (int or string): id of the GitHub App
+        private_key (string): PEM-encoded private key of the GitHub App
+
+    Returns:
+        Signed JWT (string)
+    """
+    now = int(time.time())
+    header = {"alg": "RS256", "typ": "JWT"}
+    claims = {
+        "iat": now,
+        "exp": now + JWT_LIFETIME,
+        "iss": str(app_id),
+    }
+
+    def b64url_encode(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    signing_input = f"{b64url_encode(json.dumps(header).encode())}." \
+                    f"{b64url_encode(json.dumps(claims).encode())}"
+    key = serialization.load_pem_private_key(private_key.encode(), password=None)
+    signature = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
+    return f"{signing_input}.{b64url_encode(signature)}"
+
+
+def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=MAX_PER_PAGE, token=None):
     """
     Lists the comments of a pull request (via its issue comments).
 
@@ -113,12 +195,13 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
         pr_number (int): number of the pull request
         api_url (string): base URL of the GitHub API
         per_page (int): number of results per page
+        token (string, optional): access token to authenticate the request
 
     Returns:
         List of comments (each comment represented by a dictionary)
     """
     url = f"{api_url}/repos/{repo_name}/issues/{pr_number}/comments"
-    resp = _get(url, params={"per_page": per_page})
+    resp = _get(url, params={"per_page": per_page}, token=token)
 
     comments = []
     for page in _follow_pagination(resp):
@@ -129,7 +212,7 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
     return comments
 
 
-def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL):
+def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None):
     """
     Gets a single comment to a pull request.
 
@@ -140,13 +223,53 @@ def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL):
         repo_name (string): full name of the repository (e.g. 'user/repo')
         comment_id (int): id of the comment
         api_url (string): base URL of the GitHub API
+        token (string, optional): access token to authenticate the request
 
     Returns:
         Comment represented by a dictionary
     """
     url = f"{api_url}/repos/{repo_name}/issues/comments/{comment_id}"
-    resp = _get(url)
+    resp = _get(url, token=token)
 
     comment = resp.json()
     logging.debug(f"get_issue_comment(): retrieved comment {comment_id} of repo {repo_name}")
     return comment
+
+
+def create_installation_access_token(app_id, private_key, installation_id, api_url=DEFAULT_API_URL):
+    """
+    Creates an installation access token for a GitHub App installation.
+
+    Uses the GitHub REST API endpoint
+    'POST /app/installations/{installation_id}/access_tokens', authorized by
+    a JWT signed with the private key of the GitHub App.
+
+    Note that the created token is only valid for a limited period of time
+    (typically 1 hour); the expiration date is included in the response
+    ('expires_at'). Caching the token and renewing it before expiration is
+    left to the callers of this function.
+
+    Args:
+        app_id (int or string): id of the GitHub App
+        private_key (string): PEM-encoded private key of the GitHub App
+        installation_id (int or string): id of the installation the token is
+            created for
+        api_url (string): base URL of the GitHub API
+
+    Returns:
+        Installation access token info represented by a dictionary
+        (includes 'token' and 'expires_at')
+
+    Raises:
+        APIAuthError: if the API returns a 401 or 403 response
+        APIError: if the API returns any other error response (status >= 400)
+    """
+    url = f"{api_url}/app/installations/{installation_id}/access_tokens"
+    jwt = _create_app_jwt(app_id, private_key)
+    resp = requests.post(url, headers={"Authorization": f"Bearer {jwt}"})
+    _check_response("POST", url, resp)
+
+    token_info = resp.json()
+    logging.debug(f"create_installation_access_token(): created access token "
+                  f"for installation {installation_id} (expires at {token_info.get('expires_at')})")
+    return token_info

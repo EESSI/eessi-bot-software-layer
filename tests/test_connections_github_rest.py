@@ -277,10 +277,29 @@ def test_create_installation_access_token(monkeypatch, rsa_key_pair):
 
 
 def test_create_installation_access_token_error(monkeypatch, rsa_key_pair):
-    """Errors while requesting an installation access token raise APIError."""
+    """Invalid app credentials (HTTP 401) raise APIAuthError."""
     monkeypatch.setattr(github_rest.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
 
-    with pytest.raises(github_rest.APIError):
+    with pytest.raises(github_rest.APIAuthError):
         github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
                                                      INSTALLATION_ID, api_url=GITHUB_API_URL)
+
+
+def test_create_installation_access_token_forbidden(monkeypatch, rsa_key_pair):
+    """Forbidden access (HTTP 403) also raises APIAuthError."""
+    monkeypatch.setattr(github_rest.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
+
+    with pytest.raises(github_rest.APIAuthError):
+        github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
+                                                     INSTALLATION_ID, api_url=GITHUB_API_URL)
+
+
+def test_list_issue_comments_with_token_auth_error(monkeypatch):
+    """An invalid token (HTTP 401) raises APIAuthError."""
+    monkeypatch.setattr(github_rest.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
+
+    with pytest.raises(github_rest.APIAuthError):
+        github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)

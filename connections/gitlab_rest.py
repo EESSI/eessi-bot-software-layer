@@ -34,6 +34,11 @@ class APINotFound(APIError):
     """Raised when a request to the GitLab API returns a 404 response."""
 
 
+class APIAuthError(APIError):
+    """Raised when a request to the GitLab API returns a 401 or 403 response
+    (e.g., invalid or missing credentials, insufficient permissions)."""
+
+
 # Default base URL of the GitLab API (used for gitlab.com)
 DEFAULT_API_URL = "https://gitlab.com/api/v4"
 
@@ -53,25 +58,44 @@ def _map_http_error(status_code):
     """
     if status_code == 404:
         return APINotFound
+    if status_code in (401, 403):
+        return APIAuthError
     return APIError
 
 
-def _get(url, params=None):
+def _auth_headers(token):
+    """
+    Determines the HTTP headers for authenticating a request.
+
+    Args:
+        token (string or None): access token to authenticate the request
+
+    Returns:
+        Dictionary of HTTP headers (empty if no token is provided)
+    """
+    if token is None:
+        return {}
+    return {"PRIVATE-TOKEN": token}
+
+
+def _get(url, params=None, token=None):
     """
     Performs a GET request and returns the response.
 
     Args:
         url (string): URL to send the request to
         params (dict, optional): query parameters to send with the request
+        token (string, optional): access token to authenticate the request
 
     Returns:
         Response (requests.Response)
 
     Raises:
         APINotFound: if the API returns a 404 response
+        APIAuthError: if the API returns a 401 or 403 response
         APIError: if the API returns any other error response (status >= 400)
     """
-    resp = requests.get(url, params=params)
+    resp = requests.get(url, params=params, headers=_auth_headers(token))
     if resp.status_code >= 400:
         exc_class = _map_http_error(resp.status_code)
         raise exc_class(f"GET {url} failed with status {resp.status_code}")
@@ -109,7 +133,7 @@ def _follow_pagination(url, first_resp, params):
         resp = _get(url, params=page_params)
 
 
-def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE):
+def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=None):
     """
     Lists the comments (aka notes) of a merge request, ignoring system notes.
 
@@ -121,6 +145,7 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE):
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         per_page (int): number of results per page
+        token (string, optional): access token to authenticate the request
 
     Returns:
         List of notes (each note represented by a dictionary)
@@ -128,7 +153,7 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE):
     # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
     url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes"
     params = {"per_page": per_page, "activity_filter": "only_comments", "sort": "asc"}
-    resp = _get(url, params=params)
+    resp = _get(url, params=params, token=token)
 
     notes = []
     for page in _follow_pagination(url, resp, params):
@@ -139,7 +164,7 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE):
     return notes
 
 
-def get_mr_note(api_url, repo_name, mr_number, note_id):
+def get_mr_note(api_url, repo_name, mr_number, note_id, token=None):
     """
     Gets a single note of a merge request.
 
@@ -151,13 +176,14 @@ def get_mr_note(api_url, repo_name, mr_number, note_id):
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         note_id (int): id of the note
+        token (string, optional): access token to authenticate the request
 
     Returns:
         Note represented by a dictionary
     """
     # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
     url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes/{note_id}"
-    resp = _get(url)
+    resp = _get(url, token=token)
 
     note = resp.json()
     logging.debug(f"get_mr_note(): retrieved note {note_id} "
@@ -165,7 +191,7 @@ def get_mr_note(api_url, repo_name, mr_number, note_id):
     return note
 
 
-def get_user(api_url, user_id):
+def get_user(api_url, user_id, token=None):
     """
     Gets a single user.
 
@@ -174,13 +200,36 @@ def get_user(api_url, user_id):
     Args:
         api_url (string): base URL of the GitLab API
         user_id (int): id of the user
+        token (string, optional): access token to authenticate the request
 
     Returns:
         User represented by a dictionary
     """
     url = f"{api_url}/users/{user_id}"
-    resp = _get(url)
+    resp = _get(url, token=token)
 
     user = resp.json()
     logging.debug(f"get_user(): retrieved user {user_id}")
+    return user
+
+
+def get_current_user(api_url, token=None):
+    """
+    Gets the user corresponding to the given access token.
+
+    Uses the GitLab REST API endpoint 'GET /user'. Since it requires a valid
+    token, it can be used to verify a connection to a GitLab instance.
+
+    Args:
+        api_url (string): base URL of the GitLab API
+        token (string, optional): access token to authenticate the request
+
+    Returns:
+        User represented by a dictionary
+    """
+    url = f"{api_url}/user"
+    resp = _get(url, token=token)
+
+    user = resp.json()
+    logging.debug(f"get_current_user(): retrieved current user '{user.get('username')}'")
     return user

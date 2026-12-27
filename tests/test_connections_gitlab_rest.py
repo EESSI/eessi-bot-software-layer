@@ -233,9 +233,18 @@ def test_get_current_user(monkeypatch):
 
 
 def test_get_current_user_invalid_token(monkeypatch):
-    """An invalid token (HTTP 401) raises APIError."""
+    """An invalid token (HTTP 401) raises APIAuthError."""
     monkeypatch.setattr(gitlab_rest.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '401 Unauthorized'}, status_code=401))
 
-    with pytest.raises(gitlab_rest.APIError):
+    with pytest.raises(gitlab_rest.APIAuthError):
         gitlab_rest.get_current_user(GITLAB_API_URL, token='invalid')
+
+
+def test_get_current_user_forbidden(monkeypatch):
+    """Forbidden access (HTTP 403) also raises APIAuthError."""
+    monkeypatch.setattr(gitlab_rest.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
+
+    with pytest.raises(gitlab_rest.APIAuthError):
+        gitlab_rest.get_current_user(GITLAB_API_URL, token='forbidden-token')
