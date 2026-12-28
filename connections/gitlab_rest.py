@@ -78,27 +78,47 @@ def _auth_headers(token):
     return {"PRIVATE-TOKEN": token}
 
 
-def _get(url, params=None, token=None):
+def _check_response(method, url, resp):
     """
-    Performs a GET request and returns the response.
+    Checks an API response and raises an exception if it reports an error.
 
     Args:
-        url (string): URL to send the request to
-        params (dict, optional): query parameters to send with the request
-        token (string, optional): access token to authenticate the request
-
-    Returns:
-        Response (requests.Response)
+        method (string): HTTP method of the request
+        url (string): URL the request was sent to
+        resp (requests.Response): response to be checked
 
     Raises:
         APINotFound: if the API returns a 404 response
         APIAuthError: if the API returns a 401 or 403 response
         APIError: if the API returns any other error response (status >= 400)
     """
-    resp = requests.get(url, params=params, headers=_auth_headers(token))
     if resp.status_code >= 400:
         exc_class = _map_http_error(resp.status_code)
-        raise exc_class(f"GET {url} failed with status {resp.status_code}")
+        raise exc_class(f"{method} {url} failed with status {resp.status_code}")
+
+
+def _request(method, url, params=None, json_body=None, token=None, headers=None):
+    """
+    Performs an API request (e.g., GET, POST, PUT) and returns the response.
+
+    Args:
+        method (string): HTTP method of the request (e.g. 'GET', 'POST')
+        url (string): URL to send the request to
+        params (dict, optional): query parameters to send with the request
+        json_body (dict, optional): payload to be sent as JSON
+        token (string, optional): access token to authenticate the request
+        headers (dict, optional): additional HTTP headers to send with the
+            request; these take precedence over the headers determined for
+            the given token
+
+    Returns:
+        Response (requests.Response)
+    """
+    # obtain the corresponding requests function (e.g. 'POST' -> requests.post)
+    requester = getattr(requests, method.lower())
+    all_headers = {**_auth_headers(token), **(headers or {})}
+    resp = requester(url, params=params, json=json_body, headers=all_headers)
+    _check_response(method, url, resp)
     return resp
 
 
@@ -130,7 +150,7 @@ def _follow_pagination(url, first_resp, params):
             break
         page_params = dict(params)
         page_params["page"] = next_page
-        resp = _get(url, params=page_params)
+        resp = _request("GET", url, params=page_params)
 
 
 def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=None):
@@ -153,7 +173,7 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=No
     # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
     url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes"
     params = {"per_page": per_page, "activity_filter": "only_comments", "sort": "asc"}
-    resp = _get(url, params=params, token=token)
+    resp = _request("GET", url, params=params, token=token)
 
     notes = []
     for page in _follow_pagination(url, resp, params):
@@ -183,7 +203,7 @@ def get_mr_note(api_url, repo_name, mr_number, note_id, token=None):
     """
     # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
     url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes/{note_id}"
-    resp = _get(url, token=token)
+    resp = _request("GET", url, token=token)
 
     note = resp.json()
     logging.debug(f"get_mr_note(): retrieved note {note_id} "
@@ -206,7 +226,7 @@ def get_user(api_url, user_id, token=None):
         User represented by a dictionary
     """
     url = f"{api_url}/users/{user_id}"
-    resp = _get(url, token=token)
+    resp = _request("GET", url, token=token)
 
     user = resp.json()
     logging.debug(f"get_user(): retrieved user {user_id}")
@@ -228,8 +248,65 @@ def get_current_user(api_url, token=None):
         User represented by a dictionary
     """
     url = f"{api_url}/user"
-    resp = _get(url, token=token)
+    resp = _request("GET", url, token=token)
 
     user = resp.json()
     logging.debug(f"get_current_user(): retrieved current user '{user.get('username')}'")
     return user
+
+
+def create_mr_note(api_url, repo_name, mr_number, body, token):
+    """
+    Creates a note (comment) for a merge request.
+
+    Uses the GitLab REST API endpoint
+    'POST /projects/{id}/merge_requests/{merge_request_iid}/notes'.
+
+    Args:
+        api_url (string): base URL of the GitLab API
+        repo_name (string): full name of the project (e.g. 'group/project')
+        mr_number (int): iid of the merge request
+        body (string): body of the note to be created
+        token (string): access token to authenticate the request (required,
+            since creating notes is only possible for authenticated users)
+
+    Returns:
+        Created note represented by a dictionary
+    """
+    # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
+    url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes"
+    resp = _request("POST", url, json_body={"body": body}, token=token)
+
+    note = resp.json()
+    logging.debug(f"create_mr_note(): created note {note.get('id')} "
+                  f"for MR {mr_number} of project {repo_name}")
+    return note
+
+
+def edit_mr_note(api_url, repo_name, mr_number, note_id, body, token):
+    """
+    Edits a note (comment) of a merge request.
+
+    Uses the GitLab REST API endpoint
+    'PUT /projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}'.
+
+    Args:
+        api_url (string): base URL of the GitLab API
+        repo_name (string): full name of the project (e.g. 'group/project')
+        mr_number (int): iid of the merge request
+        note_id (int): id of the note to be edited
+        body (string): new body of the note
+        token (string): access token to authenticate the request (required,
+            since editing notes is only possible for authenticated users)
+
+    Returns:
+        Updated note represented by a dictionary
+    """
+    # project paths need to be URL-encoded (e.g. 'group/project' -> 'group%2Fproject')
+    url = f"{api_url}/projects/{quote(repo_name, safe='')}/merge_requests/{mr_number}/notes/{note_id}"
+    resp = _request("PUT", url, json_body={"body": body}, token=token)
+
+    note = resp.json()
+    logging.debug(f"edit_mr_note(): edited note {note_id} "
+                  f"of MR {mr_number} of project {repo_name}")
+    return note

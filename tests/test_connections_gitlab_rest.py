@@ -241,6 +241,82 @@ def test_get_current_user_invalid_token(monkeypatch):
         gitlab_rest.get_current_user(GITLAB_API_URL, token='invalid')
 
 
+# Tests for creating and editing MR notes
+
+NOTE_BODY = 'job submitted!'
+
+
+def test_create_mr_note(monkeypatch):
+    """Creates a note and returns the created note as a dict."""
+    created = {"id": NOTE_ID, "body": NOTE_BODY}
+    calls = []
+
+    def mock_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(created)
+
+    monkeypatch.setattr(gitlab_rest.requests, 'post', mock_post)
+
+    note = gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER,
+                                      NOTE_BODY, TOKEN)
+
+    assert note == created
+    expected_url = f"{GITLAB_API_URL}/projects/{PROJECT_PATH}/merge_requests/{MR_NUMBER}/notes"
+    assert calls[0][0] == expected_url
+    # token is sent in the PRIVATE-TOKEN header
+    assert calls[0][1]['headers']['PRIVATE-TOKEN'] == TOKEN
+    # note body is sent as JSON payload
+    assert calls[0][1]['json'] == {'body': NOTE_BODY}
+
+
+def test_create_mr_note_not_found(monkeypatch):
+    """Unknown project/MR raises APINotFound."""
+    monkeypatch.setattr(gitlab_rest.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
+
+    with pytest.raises(gitlab_rest.APINotFound):
+        gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_BODY, TOKEN)
+
+
+def test_create_mr_note_auth_error(monkeypatch):
+    """Invalid token (HTTP 403) raises APIAuthError."""
+    monkeypatch.setattr(gitlab_rest.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
+
+    with pytest.raises(gitlab_rest.APIAuthError):
+        gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_BODY, 'invalid')
+
+
+def test_edit_mr_note(monkeypatch):
+    """Edits a note and returns the updated note as a dict."""
+    edited = {"id": NOTE_ID, "body": NOTE_BODY + ' (updated)'}
+    calls = []
+
+    def mock_put(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(edited)
+
+    monkeypatch.setattr(gitlab_rest.requests, 'put', mock_put)
+
+    note = gitlab_rest.edit_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_ID,
+                                    NOTE_BODY + ' (updated)', TOKEN)
+
+    assert note == edited
+    expected_url = f"{GITLAB_API_URL}/projects/{PROJECT_PATH}/merge_requests/{MR_NUMBER}/notes/{NOTE_ID}"
+    assert calls[0][0] == expected_url
+    assert calls[0][1]['headers']['PRIVATE-TOKEN'] == TOKEN
+    assert calls[0][1]['json'] == {'body': NOTE_BODY + ' (updated)'}
+
+
+def test_edit_mr_note_not_found(monkeypatch):
+    """Unknown note id raises APINotFound."""
+    monkeypatch.setattr(gitlab_rest.requests, 'put',
+                        lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
+
+    with pytest.raises(gitlab_rest.APINotFound):
+        gitlab_rest.edit_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, 12345, NOTE_BODY, TOKEN)
+
+
 def test_get_current_user_forbidden(monkeypatch):
     """Forbidden access (HTTP 403) also raises APIAuthError."""
     monkeypatch.setattr(gitlab_rest.requests, 'get',

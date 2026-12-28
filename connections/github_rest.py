@@ -105,24 +105,28 @@ def _check_response(method, url, resp):
         raise exc_class(f"{method} {url} failed with status {resp.status_code}")
 
 
-def _get(url, params=None, token=None):
+def _request(method, url, params=None, json_body=None, token=None, headers=None):
     """
-    Performs a GET request and returns the response.
+    Performs an API request (e.g., GET, POST, PATCH) and returns the response.
 
     Args:
+        method (string): HTTP method of the request (e.g. 'GET', 'POST')
         url (string): URL to send the request to
         params (dict, optional): query parameters to send with the request
+        json_body (dict, optional): payload to be sent as JSON
         token (string, optional): access token to authenticate the request
+        headers (dict, optional): additional HTTP headers to send with the
+            request (e.g., a custom 'Authorization' header); these take
+            precedence over the headers determined for the given token
 
     Returns:
         Response (requests.Response)
-
-    Raises:
-        APINotFound: if the API returns a 404 response
-        APIError: if the API returns any other error response (status >= 400)
     """
-    resp = requests.get(url, params=params, headers=_auth_headers(token))
-    _check_response("GET", url, resp)
+    # obtain the corresponding requests function (e.g. 'POST' -> requests.post)
+    requester = getattr(requests, method.lower())
+    all_headers = {**_auth_headers(token), **(headers or {})}
+    resp = requester(url, params=params, json=json_body, headers=all_headers)
+    _check_response(method, url, resp)
     return resp
 
 
@@ -147,7 +151,7 @@ def _follow_pagination(first_resp):
         next_url = resp.links.get("next", {}).get("url")
         if not next_url:
             break
-        resp = _get(next_url)
+        resp = _request("GET", next_url)
 
 
 def _create_app_jwt(app_id, private_key):
@@ -201,7 +205,7 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
         List of comments (each comment represented by a dictionary)
     """
     url = f"{api_url}/repos/{repo_name}/issues/{pr_number}/comments"
-    resp = _get(url, params={"per_page": per_page}, token=token)
+    resp = _request("GET", url, params={"per_page": per_page}, token=token)
 
     comments = []
     for page in _follow_pagination(resp):
@@ -229,7 +233,7 @@ def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None
         Comment represented by a dictionary
     """
     url = f"{api_url}/repos/{repo_name}/issues/comments/{comment_id}"
-    resp = _get(url, token=token)
+    resp = _request("GET", url, token=token)
 
     comment = resp.json()
     logging.debug(f"get_issue_comment(): retrieved comment {comment_id} of repo {repo_name}")
@@ -257,11 +261,64 @@ def get_pull(repo_name, pr_number, api_url=DEFAULT_API_URL, token=None):
         Pull request represented by a dictionary
     """
     url = f"{api_url}/repos/{repo_name}/pulls/{pr_number}"
-    resp = _get(url, token=token)
+    resp = _request("GET", url, token=token)
 
     pr = resp.json()
     logging.debug(f"get_pull(): retrieved PR {pr_number} of repo {repo_name}")
     return pr
+
+
+def create_issue_comment(repo_name, pr_number, body, token, api_url=DEFAULT_API_URL):
+    """
+    Creates a comment to a pull request.
+
+    Uses the GitHub REST API endpoint
+    'POST /repos/{owner}/{repo}/issues/{issue_number}/comments'.
+
+    Args:
+        repo_name (string): full name of the repository (e.g. 'user/repo')
+        pr_number (int): number of the pull request
+        body (string): body of the comment to be created
+        token (string): access token to authenticate the request (required,
+            since creating comments is only possible for authenticated users)
+        api_url (string): base URL of the GitHub API
+
+    Returns:
+        Created comment represented by a dictionary
+    """
+    url = f"{api_url}/repos/{repo_name}/issues/{pr_number}/comments"
+    resp = _request("POST", url, json_body={"body": body}, token=token)
+
+    comment = resp.json()
+    logging.debug(f"create_issue_comment(): created comment {comment.get('id')} "
+                  f"for PR {pr_number} of repo {repo_name}")
+    return comment
+
+
+def edit_issue_comment(repo_name, comment_id, body, token, api_url=DEFAULT_API_URL):
+    """
+    Edits a comment to a pull request.
+
+    Uses the GitHub REST API endpoint
+    'PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}'.
+
+    Args:
+        repo_name (string): full name of the repository (e.g. 'user/repo')
+        comment_id (int): id of the comment to be edited
+        body (string): new body of the comment
+        token (string): access token to authenticate the request (required,
+            since editing comments is only possible for authenticated users)
+        api_url (string): base URL of the GitHub API
+
+    Returns:
+        Updated comment represented by a dictionary
+    """
+    url = f"{api_url}/repos/{repo_name}/issues/comments/{comment_id}"
+    resp = _request("PATCH", url, json_body={"body": body}, token=token)
+
+    comment = resp.json()
+    logging.debug(f"edit_issue_comment(): edited comment {comment_id} of repo {repo_name}")
+    return comment
 
 
 def create_installation_access_token(app_id, private_key, installation_id, api_url=DEFAULT_API_URL):
@@ -287,15 +344,10 @@ def create_installation_access_token(app_id, private_key, installation_id, api_u
     Returns:
         Installation access token info represented by a dictionary
         (includes 'token' and 'expires_at')
-
-    Raises:
-        APIAuthError: if the API returns a 401 or 403 response
-        APIError: if the API returns any other error response (status >= 400)
     """
     url = f"{api_url}/app/installations/{installation_id}/access_tokens"
     jwt = _create_app_jwt(app_id, private_key)
-    resp = requests.post(url, headers={"Authorization": f"Bearer {jwt}"})
-    _check_response("POST", url, resp)
+    resp = _request("POST", url, headers={"Authorization": f"Bearer {jwt}"})
 
     token_info = resp.json()
     logging.debug(f"create_installation_access_token(): created access token "
