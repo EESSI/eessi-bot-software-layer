@@ -75,7 +75,7 @@ def check_response(method, url, resp):
         raise exc_class(f"{method} {url} failed with status {resp.status_code}")
 
 
-def request(method, url, params=None, json_body=None, headers=None):
+def request(method, url, params=None, json_body=None, headers=None, timeout=None):
     """
     Performs an API request (e.g., GET, POST, PUT, PATCH) and returns the
     response.
@@ -90,12 +90,15 @@ def request(method, url, params=None, json_body=None, headers=None):
         params (dict, optional): query parameters to send with the request
         json_body (dict, optional): payload to be sent as JSON
         headers (dict, optional): HTTP headers to send with the request
+        timeout (float or tuple, optional): how long to wait for the server
+            to send data before giving up (see requests documentation);
+            None (the default) waits indefinitely
 
     Returns:
         Response (requests.Response)
     """
     # obtain the corresponding requests function (e.g. 'POST' -> requests.post)
     requester = getattr(requests, method.lower())
-    resp = requester(url, params=params, json=json_body, headers=headers)
+    resp = requester(url, params=params, json=json_body, headers=headers, timeout=timeout)
     check_response(method, url, resp)
     return resp
