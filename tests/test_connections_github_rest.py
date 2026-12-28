@@ -13,6 +13,7 @@ import pytest
 import requests
 
 from connections import github_rest
+from connections import rest_common
 
 
 # Fictional GitHub Enterprise Server instance, mirroring the use of a
@@ -88,7 +89,7 @@ def test_list_issue_comments_single_page(monkeypatch, sample_comments):
         calls.append((url, kwargs))
         return MockResponse(sample_comments)
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     comments = github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
 
@@ -114,7 +115,7 @@ def test_list_issue_comments_follows_pagination(monkeypatch, sample_comments):
         urls.append(url)
         return responses[len(urls) - 1]
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     comments = github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
 
@@ -125,7 +126,7 @@ def test_list_issue_comments_follows_pagination(monkeypatch, sample_comments):
 
 def test_list_issue_comments_not_found(monkeypatch):
     """Unknown repository/PR raises APINotFound."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
@@ -134,7 +135,7 @@ def test_list_issue_comments_not_found(monkeypatch):
 
 def test_list_issue_comments_other_error(monkeypatch):
     """Other HTTP errors raise APIError."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Server Error'}, status_code=500))
 
     with pytest.raises(github_rest.APIError):
@@ -151,7 +152,7 @@ def test_get_issue_comment(monkeypatch, sample_comments):
         calls.append((url, kwargs))
         return MockResponse(sample_comments[0])
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     comment = github_rest.get_issue_comment(REPO_NAME, COMMENT_ID, api_url=GITHUB_API_URL)
 
@@ -162,7 +163,7 @@ def test_get_issue_comment(monkeypatch, sample_comments):
 
 def test_get_issue_comment_not_found(monkeypatch):
     """Unknown comment id raises APINotFound."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
@@ -179,7 +180,7 @@ def test_list_issue_comments_with_token(monkeypatch, sample_comments):
         calls.append((url, kwargs))
         return MockResponse(sample_comments)
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
 
@@ -196,7 +197,7 @@ def test_list_issue_comments_without_token(monkeypatch, sample_comments):
         calls.append((url, kwargs))
         return MockResponse(sample_comments)
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
 
@@ -255,7 +256,7 @@ def test_create_installation_access_token(monkeypatch, rsa_key_pair):
         calls.append((url, kwargs))
         return MockResponse(response_data)
 
-    monkeypatch.setattr(github_rest.requests, 'post', mock_post)
+    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
 
     result = github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
                                                           INSTALLATION_ID, api_url=GITHUB_API_URL)
@@ -278,7 +279,7 @@ def test_create_installation_access_token(monkeypatch, rsa_key_pair):
 
 def test_create_installation_access_token_error(monkeypatch, rsa_key_pair):
     """Invalid app credentials (HTTP 401) raise APIAuthError."""
-    monkeypatch.setattr(github_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
 
     with pytest.raises(github_rest.APIAuthError):
@@ -288,7 +289,7 @@ def test_create_installation_access_token_error(monkeypatch, rsa_key_pair):
 
 def test_create_installation_access_token_forbidden(monkeypatch, rsa_key_pair):
     """Forbidden access (HTTP 403) also raises APIAuthError."""
-    monkeypatch.setattr(github_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
 
     with pytest.raises(github_rest.APIAuthError):
@@ -298,7 +299,7 @@ def test_create_installation_access_token_forbidden(monkeypatch, rsa_key_pair):
 
 def test_list_issue_comments_with_token_auth_error(monkeypatch):
     """An invalid token (HTTP 401) raises APIAuthError."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
 
     with pytest.raises(github_rest.APIAuthError):
@@ -326,7 +327,7 @@ def test_get_pull(monkeypatch, sample_pr):
         calls.append((url, kwargs))
         return MockResponse(sample_pr)
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     pr = github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
 
@@ -345,7 +346,7 @@ def test_get_pull_without_token(monkeypatch, sample_pr):
         calls.append((url, kwargs))
         return MockResponse(sample_pr)
 
-    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
 
@@ -355,7 +356,7 @@ def test_get_pull_without_token(monkeypatch, sample_pr):
 
 def test_get_pull_not_found(monkeypatch):
     """Unknown repository/PR raises APINotFound."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
@@ -364,7 +365,7 @@ def test_get_pull_not_found(monkeypatch):
 
 def test_get_pull_auth_error(monkeypatch):
     """Insufficient permissions for a private repo (HTTP 403) raise APIAuthError."""
-    monkeypatch.setattr(github_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
 
     with pytest.raises(github_rest.APIAuthError):
@@ -385,7 +386,7 @@ def test_create_issue_comment(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(created)
 
-    monkeypatch.setattr(github_rest.requests, 'post', mock_post)
+    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
 
     comment = github_rest.create_issue_comment(REPO_NAME, PR_NUMBER, COMMENT_BODY,
                                                TOKEN, api_url=GITHUB_API_URL)
@@ -401,7 +402,7 @@ def test_create_issue_comment(monkeypatch):
 
 def test_create_issue_comment_not_found(monkeypatch):
     """Unknown repository/PR raises APINotFound."""
-    monkeypatch.setattr(github_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
@@ -411,7 +412,7 @@ def test_create_issue_comment_not_found(monkeypatch):
 
 def test_create_issue_comment_auth_error(monkeypatch):
     """Invalid token (HTTP 401) raises APIAuthError."""
-    monkeypatch.setattr(github_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
 
     with pytest.raises(github_rest.APIAuthError):
@@ -428,7 +429,7 @@ def test_edit_issue_comment(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(edited)
 
-    monkeypatch.setattr(github_rest.requests, 'patch', mock_patch)
+    monkeypatch.setattr(rest_common.requests, 'patch', mock_patch)
 
     comment = github_rest.edit_issue_comment(REPO_NAME, COMMENT_ID, COMMENT_BODY + ' (updated)',
                                              TOKEN, api_url=GITHUB_API_URL)
@@ -442,7 +443,7 @@ def test_edit_issue_comment(monkeypatch):
 
 def test_edit_issue_comment_not_found(monkeypatch):
     """Unknown comment id raises APINotFound."""
-    monkeypatch.setattr(github_rest.requests, 'patch',
+    monkeypatch.setattr(rest_common.requests, 'patch',
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):

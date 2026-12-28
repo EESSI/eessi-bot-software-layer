@@ -16,6 +16,9 @@ The functions in this module are stateless: all required information (e.g.,
 API URL, authentication token) is passed via arguments, and the decoded JSON
 responses (plain dictionaries/lists) are returned rather than library-
 specific objects.
+
+Shared functionality (exception hierarchy, response checking, generic
+request function) is provided by connections/rest_common.py.
 """
 
 # Standard library imports
@@ -25,50 +28,20 @@ import logging
 import time
 
 # Third party imports (anything installed into the local Python environment)
-import requests
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
-
-class APIError(Exception):
-    """Raised when a request to the GitHub API fails."""
-
-
-class APINotFound(APIError):
-    """Raised when a request to the GitHub API returns a 404 response."""
-
-
-class APIAuthError(APIError):
-    """Raised when a request to the GitHub API returns a 401 or 403 response
-    (e.g., invalid or missing credentials, insufficient permissions)."""
-
+# Local application imports (anything from EESSI/eessi-bot-software-layer)
+from connections import rest_common
+from connections.rest_common import (APIError, APIAuthError, APINotFound,  # noqa: F401 (re-exported)
+                                     MAX_PER_PAGE)
 
 # Default base URL of the GitHub API (used for github.com)
 DEFAULT_API_URL = "https://api.github.com"
 
-# Maximum value supported by the GitHub API for the 'per_page' argument
-MAX_PER_PAGE = 100
-
 # Validity period of the JWT used to authorize GitHub App requests (in
 # seconds); GitHub requires a maximum of 10 minutes
 JWT_LIFETIME = 600
-
-
-def _map_http_error(status_code):
-    """
-    Maps an HTTP status code to the corresponding exception.
-
-    Args:
-        status_code (int): HTTP status code of the API response
-
-    Returns:
-        Exception class to be raised for the status code
-    """
-    if status_code == 404:
-        return APINotFound
-    if status_code in (401, 403):
-        return APIAuthError
-    return APIError
 
 
 def _auth_headers(token):
@@ -86,28 +59,13 @@ def _auth_headers(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def _check_response(method, url, resp):
-    """
-    Checks an API response and raises an exception if it reports an error.
-
-    Args:
-        method (string): HTTP method of the request
-        url (string): URL the request was sent to
-        resp (requests.Response): response to be checked
-
-    Raises:
-        APINotFound: if the API returns a 404 response
-        APIAuthError: if the API returns a 401 or 403 response
-        APIError: if the API returns any other error response (status >= 400)
-    """
-    if resp.status_code >= 400:
-        exc_class = _map_http_error(resp.status_code)
-        raise exc_class(f"{method} {url} failed with status {resp.status_code}")
-
-
 def _request(method, url, params=None, json_body=None, token=None, headers=None):
     """
     Performs an API request (e.g., GET, POST, PATCH) and returns the response.
+
+    Delegates to the generic request function in connections/rest_common.py,
+    adding the HTTP headers for authenticating the request with the given
+    token; explicitly provided headers take precedence.
 
     Args:
         method (string): HTTP method of the request (e.g. 'GET', 'POST')
@@ -122,12 +80,8 @@ def _request(method, url, params=None, json_body=None, token=None, headers=None)
     Returns:
         Response (requests.Response)
     """
-    # obtain the corresponding requests function (e.g. 'POST' -> requests.post)
-    requester = getattr(requests, method.lower())
     all_headers = {**_auth_headers(token), **(headers or {})}
-    resp = requester(url, params=params, json=json_body, headers=all_headers)
-    _check_response(method, url, resp)
-    return resp
+    return rest_common.request(method, url, params=params, json_body=json_body, headers=all_headers)
 
 
 def _follow_pagination(first_resp):

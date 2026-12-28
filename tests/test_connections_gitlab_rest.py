@@ -13,6 +13,7 @@ import pytest
 import requests
 
 from connections import gitlab_rest
+from connections import rest_common
 
 
 # Fictional GitLab instance, mirroring the use of a fictional GitHub
@@ -66,7 +67,7 @@ def test_list_mr_notes_single_page(monkeypatch, sample_notes):
         calls.append((url, kwargs))
         return MockResponse(sample_notes)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     notes = gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
@@ -90,7 +91,7 @@ def test_list_mr_notes_follows_pagination(monkeypatch, sample_notes):
         params_seen.append(kwargs.get('params'))
         return responses[len(params_seen) - 1]
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     notes = gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
@@ -102,7 +103,7 @@ def test_list_mr_notes_follows_pagination(monkeypatch, sample_notes):
 
 def test_list_mr_notes_not_found(monkeypatch):
     """Unknown project/MR raises APINotFound."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
@@ -111,7 +112,7 @@ def test_list_mr_notes_not_found(monkeypatch):
 
 def test_list_mr_notes_other_error(monkeypatch):
     """Other HTTP errors raise APIError."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '500'}, status_code=500))
 
     with pytest.raises(gitlab_rest.APIError):
@@ -128,7 +129,7 @@ def test_get_mr_note(monkeypatch, sample_notes):
         calls.append((url, kwargs))
         return MockResponse(sample_notes[0])
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     note = gitlab_rest.get_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_ID, api_url=GITLAB_API_URL)
 
@@ -139,7 +140,7 @@ def test_get_mr_note(monkeypatch, sample_notes):
 
 def test_get_mr_note_not_found(monkeypatch):
     """Unknown note id raises APINotFound."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
@@ -157,7 +158,7 @@ def test_get_user(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(user)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     result = gitlab_rest.get_user(USER_ID, api_url=GITLAB_API_URL)
 
@@ -168,7 +169,7 @@ def test_get_user(monkeypatch):
 
 def test_get_user_not_found(monkeypatch):
     """Unknown user id raises APINotFound."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
@@ -185,7 +186,7 @@ def test_list_mr_notes_with_token(monkeypatch, sample_notes):
         calls.append((url, kwargs))
         return MockResponse(sample_notes)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, token=TOKEN, api_url=GITLAB_API_URL)
 
@@ -202,7 +203,7 @@ def test_list_mr_notes_without_token(monkeypatch, sample_notes):
         calls.append((url, kwargs))
         return MockResponse(sample_notes)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
@@ -222,7 +223,7 @@ def test_get_current_user(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(user)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
     result = gitlab_rest.get_current_user(token=TOKEN, api_url=GITLAB_API_URL)
 
@@ -234,7 +235,7 @@ def test_get_current_user(monkeypatch):
 
 def test_get_current_user_invalid_token(monkeypatch):
     """An invalid token (HTTP 401) raises APIAuthError."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '401 Unauthorized'}, status_code=401))
 
     with pytest.raises(gitlab_rest.APIAuthError):
@@ -255,7 +256,7 @@ def test_create_mr_note(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(created)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'post', mock_post)
+    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
 
     note = gitlab_rest.create_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_BODY, TOKEN,
                                       api_url=GITLAB_API_URL)
@@ -271,7 +272,7 @@ def test_create_mr_note(monkeypatch):
 
 def test_create_mr_note_not_found(monkeypatch):
     """Unknown project/MR raises APINotFound."""
-    monkeypatch.setattr(gitlab_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
@@ -280,7 +281,7 @@ def test_create_mr_note_not_found(monkeypatch):
 
 def test_create_mr_note_auth_error(monkeypatch):
     """Invalid token (HTTP 403) raises APIAuthError."""
-    monkeypatch.setattr(gitlab_rest.requests, 'post',
+    monkeypatch.setattr(rest_common.requests, 'post',
                         lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
 
     with pytest.raises(gitlab_rest.APIAuthError):
@@ -296,7 +297,7 @@ def test_edit_mr_note(monkeypatch):
         calls.append((url, kwargs))
         return MockResponse(edited)
 
-    monkeypatch.setattr(gitlab_rest.requests, 'put', mock_put)
+    monkeypatch.setattr(rest_common.requests, 'put', mock_put)
 
     note = gitlab_rest.edit_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_ID,
                                     NOTE_BODY + ' (updated)', TOKEN, api_url=GITLAB_API_URL)
@@ -310,7 +311,7 @@ def test_edit_mr_note(monkeypatch):
 
 def test_edit_mr_note_not_found(monkeypatch):
     """Unknown note id raises APINotFound."""
-    monkeypatch.setattr(gitlab_rest.requests, 'put',
+    monkeypatch.setattr(rest_common.requests, 'put',
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
@@ -319,7 +320,7 @@ def test_edit_mr_note_not_found(monkeypatch):
 
 def test_get_current_user_forbidden(monkeypatch):
     """Forbidden access (HTTP 403) also raises APIAuthError."""
-    monkeypatch.setattr(gitlab_rest.requests, 'get',
+    monkeypatch.setattr(rest_common.requests, 'get',
                         lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
 
     with pytest.raises(gitlab_rest.APIAuthError):
