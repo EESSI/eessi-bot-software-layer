@@ -303,3 +303,69 @@ def test_list_issue_comments_with_token_auth_error(monkeypatch):
 
     with pytest.raises(github_rest.APIAuthError):
         github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
+
+
+# Tests for get_pull
+
+@pytest.fixture
+def sample_pr():
+    return {
+        "number": PR_NUMBER,
+        "title": "Add Awesome Software 1.2.3",
+        "base": {"ref": "main"},
+        "merged": False,
+        "state": "open",
+    }
+
+
+def test_get_pull(monkeypatch, sample_pr):
+    """A single pull request is returned as a dict."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_pr)
+
+    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+
+    pr = github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
+
+    assert pr == sample_pr
+    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/pulls/{PR_NUMBER}"
+    assert calls[0][0] == expected_url
+    # a provided token is sent as a Bearer token in the Authorization header
+    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+
+
+def test_get_pull_without_token(monkeypatch, sample_pr):
+    """Without a token no Authorization header is sent (public repos)."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_pr)
+
+    monkeypatch.setattr(github_rest.requests, 'get', mock_get)
+
+    github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+
+    headers = calls[0][1].get('headers') or {}
+    assert 'Authorization' not in headers
+
+
+def test_get_pull_not_found(monkeypatch):
+    """Unknown repository/PR raises APINotFound."""
+    monkeypatch.setattr(github_rest.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
+
+    with pytest.raises(github_rest.APINotFound):
+        github_rest.get_pull(REPO_NAME, 99999, api_url=GITHUB_API_URL, token=TOKEN)
+
+
+def test_get_pull_auth_error(monkeypatch):
+    """Insufficient permissions for a private repo (HTTP 403) raise APIAuthError."""
+    monkeypatch.setattr(github_rest.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
+
+    with pytest.raises(github_rest.APIAuthError):
+        github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)

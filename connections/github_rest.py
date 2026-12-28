@@ -236,6 +236,34 @@ def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None
     return comment
 
 
+def get_pull(repo_name, pr_number, api_url=DEFAULT_API_URL, token=None):
+    """
+    Gets a single pull request.
+
+    Uses the GitHub REST API endpoint
+    'GET /repos/{owner}/{repo}/pulls/{pull_number}'.
+
+    Needed for information that is not included in all webhook payloads;
+    e.g., payloads of issue comment events do not include the base branch
+    of the pull request.
+
+    Args:
+        repo_name (string): full name of the repository (e.g. 'user/repo')
+        pr_number (int): number of the pull request
+        api_url (string): base URL of the GitHub API
+        token (string, optional): access token to authenticate the request
+
+    Returns:
+        Pull request represented by a dictionary
+    """
+    url = f"{api_url}/repos/{repo_name}/pulls/{pr_number}"
+    resp = _get(url, token=token)
+
+    pr = resp.json()
+    logging.debug(f"get_pull(): retrieved PR {pr_number} of repo {repo_name}")
+    return pr
+
+
 def create_installation_access_token(app_id, private_key, installation_id, api_url=DEFAULT_API_URL):
     """
     Creates an installation access token for a GitHub App installation.
