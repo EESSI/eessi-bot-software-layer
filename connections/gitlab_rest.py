@@ -153,7 +153,7 @@ def _follow_pagination(url, first_resp, params):
         resp = _request("GET", url, params=page_params)
 
 
-def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=None):
+def list_mr_notes(repo_name, mr_number, per_page=MAX_PER_PAGE, token=None, api_url=DEFAULT_API_URL):
     """
     Lists the comments (aka notes) of a merge request, ignoring system notes.
 
@@ -161,11 +161,12 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=No
     'GET /projects/{id}/merge_requests/{merge_request_iid}/notes'.
 
     Args:
-        api_url (string): base URL of the GitLab API
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         per_page (int): number of results per page
         token (string, optional): access token to authenticate the request
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         List of notes (each note represented by a dictionary)
@@ -184,7 +185,7 @@ def list_mr_notes(api_url, repo_name, mr_number, per_page=MAX_PER_PAGE, token=No
     return notes
 
 
-def get_mr_note(api_url, repo_name, mr_number, note_id, token=None):
+def get_mr_note(repo_name, mr_number, note_id, token=None, api_url=DEFAULT_API_URL):
     """
     Gets a single note of a merge request.
 
@@ -192,11 +193,12 @@ def get_mr_note(api_url, repo_name, mr_number, note_id, token=None):
     'GET /projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}'.
 
     Args:
-        api_url (string): base URL of the GitLab API
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         note_id (int): id of the note
         token (string, optional): access token to authenticate the request
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Note represented by a dictionary
@@ -211,16 +213,17 @@ def get_mr_note(api_url, repo_name, mr_number, note_id, token=None):
     return note
 
 
-def get_user(api_url, user_id, token=None):
+def get_user(user_id, token=None, api_url=DEFAULT_API_URL):
     """
     Gets a single user.
 
     Uses the GitLab REST API endpoint 'GET /users/{user_id}'.
 
     Args:
-        api_url (string): base URL of the GitLab API
         user_id (int): id of the user
         token (string, optional): access token to authenticate the request
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         User represented by a dictionary
@@ -233,7 +236,7 @@ def get_user(api_url, user_id, token=None):
     return user
 
 
-def get_current_user(api_url, token=None):
+def get_current_user(token=None, api_url=DEFAULT_API_URL):
     """
     Gets the user corresponding to the given access token.
 
@@ -241,8 +244,9 @@ def get_current_user(api_url, token=None):
     token, it can be used to verify a connection to a GitLab instance.
 
     Args:
-        api_url (string): base URL of the GitLab API
         token (string, optional): access token to authenticate the request
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         User represented by a dictionary
@@ -255,7 +259,7 @@ def get_current_user(api_url, token=None):
     return user
 
 
-def create_mr_note(api_url, repo_name, mr_number, body, token):
+def create_mr_note(repo_name, mr_number, body, token, api_url=DEFAULT_API_URL):
     """
     Creates a note (comment) for a merge request.
 
@@ -263,12 +267,13 @@ def create_mr_note(api_url, repo_name, mr_number, body, token):
     'POST /projects/{id}/merge_requests/{merge_request_iid}/notes'.
 
     Args:
-        api_url (string): base URL of the GitLab API
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         body (string): body of the note to be created
         token (string): access token to authenticate the request (required,
             since creating notes is only possible for authenticated users)
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Created note represented by a dictionary
@@ -283,7 +288,7 @@ def create_mr_note(api_url, repo_name, mr_number, body, token):
     return note
 
 
-def edit_mr_note(api_url, repo_name, mr_number, note_id, body, token):
+def edit_mr_note(repo_name, mr_number, note_id, body, token, api_url=DEFAULT_API_URL):
     """
     Edits a note (comment) of a merge request.
 
@@ -291,13 +296,14 @@ def edit_mr_note(api_url, repo_name, mr_number, note_id, body, token):
     'PUT /projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}'.
 
     Args:
-        api_url (string): base URL of the GitLab API
         repo_name (string): full name of the project (e.g. 'group/project')
         mr_number (int): iid of the merge request
         note_id (int): id of the note to be edited
         body (string): new body of the note
         token (string): access token to authenticate the request (required,
             since editing notes is only possible for authenticated users)
+        api_url (string, optional): base URL of the GitLab API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Updated note represented by a dictionary

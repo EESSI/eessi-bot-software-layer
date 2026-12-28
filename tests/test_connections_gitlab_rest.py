@@ -68,7 +68,7 @@ def test_list_mr_notes_single_page(monkeypatch, sample_notes):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    notes = gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
+    notes = gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
     assert notes == sample_notes
     assert len(calls) == 1
@@ -92,7 +92,7 @@ def test_list_mr_notes_follows_pagination(monkeypatch, sample_notes):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    notes = gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
+    notes = gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
     assert notes == sample_notes + third_note
     assert len(params_seen) == 2
@@ -106,7 +106,7 @@ def test_list_mr_notes_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
-        gitlab_rest.list_mr_notes(GITLAB_API_URL, 'group/nonexistent', MR_NUMBER)
+        gitlab_rest.list_mr_notes('group/nonexistent', MR_NUMBER, api_url=GITLAB_API_URL)
 
 
 def test_list_mr_notes_other_error(monkeypatch):
@@ -115,7 +115,7 @@ def test_list_mr_notes_other_error(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '500'}, status_code=500))
 
     with pytest.raises(gitlab_rest.APIError):
-        gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
+        gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
 
 # Tests for get_mr_note
@@ -130,7 +130,7 @@ def test_get_mr_note(monkeypatch, sample_notes):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    note = gitlab_rest.get_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_ID)
+    note = gitlab_rest.get_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_ID, api_url=GITLAB_API_URL)
 
     assert note == sample_notes[0]
     expected_url = f"{GITLAB_API_URL}/projects/{PROJECT_PATH}/merge_requests/{MR_NUMBER}/notes/{NOTE_ID}"
@@ -143,7 +143,7 @@ def test_get_mr_note_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
-        gitlab_rest.get_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, 12345)
+        gitlab_rest.get_mr_note(PROJECT_NAME, MR_NUMBER, 12345, api_url=GITLAB_API_URL)
 
 
 # Tests for get_user
@@ -159,7 +159,7 @@ def test_get_user(monkeypatch):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    result = gitlab_rest.get_user(GITLAB_API_URL, USER_ID)
+    result = gitlab_rest.get_user(USER_ID, api_url=GITLAB_API_URL)
 
     assert result == user
     expected_url = f"{GITLAB_API_URL}/users/{USER_ID}"
@@ -172,7 +172,7 @@ def test_get_user_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
-        gitlab_rest.get_user(GITLAB_API_URL, 999999)
+        gitlab_rest.get_user(999999, api_url=GITLAB_API_URL)
 
 
 # Tests for authenticated requests
@@ -187,7 +187,7 @@ def test_list_mr_notes_with_token(monkeypatch, sample_notes):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, token=TOKEN)
+    gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, token=TOKEN, api_url=GITLAB_API_URL)
 
     assert len(calls) == 1
     headers = calls[0][1]['headers']
@@ -204,7 +204,7 @@ def test_list_mr_notes_without_token(monkeypatch, sample_notes):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    gitlab_rest.list_mr_notes(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER)
+    gitlab_rest.list_mr_notes(PROJECT_NAME, MR_NUMBER, api_url=GITLAB_API_URL)
 
     assert len(calls) == 1
     headers = calls[0][1].get('headers') or {}
@@ -224,7 +224,7 @@ def test_get_current_user(monkeypatch):
 
     monkeypatch.setattr(gitlab_rest.requests, 'get', mock_get)
 
-    result = gitlab_rest.get_current_user(GITLAB_API_URL, token=TOKEN)
+    result = gitlab_rest.get_current_user(token=TOKEN, api_url=GITLAB_API_URL)
 
     assert result == user
     expected_url = f"{GITLAB_API_URL}/user"
@@ -238,7 +238,7 @@ def test_get_current_user_invalid_token(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '401 Unauthorized'}, status_code=401))
 
     with pytest.raises(gitlab_rest.APIAuthError):
-        gitlab_rest.get_current_user(GITLAB_API_URL, token='invalid')
+        gitlab_rest.get_current_user(token='invalid', api_url=GITLAB_API_URL)
 
 
 # Tests for creating and editing MR notes
@@ -257,8 +257,8 @@ def test_create_mr_note(monkeypatch):
 
     monkeypatch.setattr(gitlab_rest.requests, 'post', mock_post)
 
-    note = gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER,
-                                      NOTE_BODY, TOKEN)
+    note = gitlab_rest.create_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_BODY, TOKEN,
+                                      api_url=GITLAB_API_URL)
 
     assert note == created
     expected_url = f"{GITLAB_API_URL}/projects/{PROJECT_PATH}/merge_requests/{MR_NUMBER}/notes"
@@ -275,7 +275,7 @@ def test_create_mr_note_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
-        gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_BODY, TOKEN)
+        gitlab_rest.create_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_BODY, TOKEN, api_url=GITLAB_API_URL)
 
 
 def test_create_mr_note_auth_error(monkeypatch):
@@ -284,7 +284,7 @@ def test_create_mr_note_auth_error(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
 
     with pytest.raises(gitlab_rest.APIAuthError):
-        gitlab_rest.create_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_BODY, 'invalid')
+        gitlab_rest.create_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_BODY, 'invalid', api_url=GITLAB_API_URL)
 
 
 def test_edit_mr_note(monkeypatch):
@@ -298,8 +298,8 @@ def test_edit_mr_note(monkeypatch):
 
     monkeypatch.setattr(gitlab_rest.requests, 'put', mock_put)
 
-    note = gitlab_rest.edit_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, NOTE_ID,
-                                    NOTE_BODY + ' (updated)', TOKEN)
+    note = gitlab_rest.edit_mr_note(PROJECT_NAME, MR_NUMBER, NOTE_ID,
+                                    NOTE_BODY + ' (updated)', TOKEN, api_url=GITLAB_API_URL)
 
     assert note == edited
     expected_url = f"{GITLAB_API_URL}/projects/{PROJECT_PATH}/merge_requests/{MR_NUMBER}/notes/{NOTE_ID}"
@@ -314,7 +314,7 @@ def test_edit_mr_note_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '404 Not Found'}, status_code=404))
 
     with pytest.raises(gitlab_rest.APINotFound):
-        gitlab_rest.edit_mr_note(GITLAB_API_URL, PROJECT_NAME, MR_NUMBER, 12345, NOTE_BODY, TOKEN)
+        gitlab_rest.edit_mr_note(PROJECT_NAME, MR_NUMBER, 12345, NOTE_BODY, TOKEN, api_url=GITLAB_API_URL)
 
 
 def test_get_current_user_forbidden(monkeypatch):
@@ -323,4 +323,4 @@ def test_get_current_user_forbidden(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': '403 Forbidden'}, status_code=403))
 
     with pytest.raises(gitlab_rest.APIAuthError):
-        gitlab_rest.get_current_user(GITLAB_API_URL, token='forbidden-token')
+        gitlab_rest.get_current_user(token='forbidden-token', api_url=GITLAB_API_URL)

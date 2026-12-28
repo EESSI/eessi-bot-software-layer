@@ -197,7 +197,8 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
     Args:
         repo_name (string): full name of the repository (e.g. 'user/repo')
         pr_number (int): number of the pull request
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
         per_page (int): number of results per page
         token (string, optional): access token to authenticate the request
 
@@ -226,7 +227,8 @@ def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None
     Args:
         repo_name (string): full name of the repository (e.g. 'user/repo')
         comment_id (int): id of the comment
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
         token (string, optional): access token to authenticate the request
 
     Returns:
@@ -254,7 +256,8 @@ def get_pull(repo_name, pr_number, api_url=DEFAULT_API_URL, token=None):
     Args:
         repo_name (string): full name of the repository (e.g. 'user/repo')
         pr_number (int): number of the pull request
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
         token (string, optional): access token to authenticate the request
 
     Returns:
@@ -281,7 +284,8 @@ def create_issue_comment(repo_name, pr_number, body, token, api_url=DEFAULT_API_
         body (string): body of the comment to be created
         token (string): access token to authenticate the request (required,
             since creating comments is only possible for authenticated users)
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Created comment represented by a dictionary
@@ -308,7 +312,8 @@ def edit_issue_comment(repo_name, comment_id, body, token, api_url=DEFAULT_API_U
         body (string): new body of the comment
         token (string): access token to authenticate the request (required,
             since editing comments is only possible for authenticated users)
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Updated comment represented by a dictionary
@@ -339,7 +344,8 @@ def create_installation_access_token(app_id, private_key, installation_id, api_u
         private_key (string): PEM-encoded private key of the GitHub App
         installation_id (int or string): id of the installation the token is
             created for
-        api_url (string): base URL of the GitHub API
+        api_url (string, optional): base URL of the GitHub API
+            (default: DEFAULT_API_URL)
 
     Returns:
         Installation access token info represented by a dictionary
