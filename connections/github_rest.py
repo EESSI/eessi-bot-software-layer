@@ -9,16 +9,17 @@
 # license: GPLv2
 #
 """
-Thin wrapper around the GitHub REST API, intended as a replacement for the
-parts of PyGithub that are used by this project.
+Thin wrapper around the GitHub REST API, covering the endpoints used by
+this project.
 
-The functions in this module are stateless: all required information (e.g.,
-API URL, authentication token) is passed via arguments, and the decoded JSON
-responses (plain dictionaries/lists) are returned rather than library-
-specific objects.
+The functions in this module are stateless: all connection information
+(API URL, access token, timeout) is passed via a rest_common.Connection
+argument, and the decoded JSON responses (plain dictionaries/lists) are
+returned rather than library-specific objects.
 
 Shared functionality (exception hierarchy, response checking, generic
-request function) is provided by connections/rest_common.py.
+request function, Connection dataclass) is provided by
+connections/rest_common.py.
 """
 
 # Standard library imports
@@ -36,7 +37,9 @@ from connections import rest_common
 from connections.rest_common import (APIError, APIAuthError, APINotFound,  # noqa: F401 (re-exported)
                                      MAX_PER_PAGE)
 
-# Default base URL of the GitHub API (used for github.com)
+# Default base URL of the GitHub API (used for github.com); connection
+# layers may use it when assembling a Connection for a GitHub instance
+# whose API URL is not explicitly configured
 DEFAULT_API_URL = "https://api.github.com"
 
 # Validity period of the JWT used to authorize GitHub App requests (in
@@ -49,42 +52,46 @@ def _auth_headers(token):
     Determines the HTTP headers for authenticating a request.
 
     Args:
-        token (string or None): access token to authenticate the request
+        token (string): access token to authenticate the request; an empty
+            string indicates an unauthenticated request
 
     Returns:
         Dictionary of HTTP headers (empty if no token is provided)
     """
-    if token is None:
+    if not token:
         return {}
     return {"Authorization": f"Bearer {token}"}
 
 
-def _request(method, url, params=None, json_body=None, token=None, headers=None):
+def _request(conn, method, url, params=None, json_body=None, headers=None):
     """
     Performs an API request (e.g., GET, POST, PATCH) and returns the response.
 
     Delegates to the generic request function in connections/rest_common.py,
-    adding the HTTP headers for authenticating the request with the given
-    token; explicitly provided headers take precedence.
+    adding the HTTP headers for authenticating the request with the token
+    stored in the given connection, and passing on the connection's timeout;
+    explicitly provided headers take precedence.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API
         method (string): HTTP method of the request (e.g. 'GET', 'POST')
         url (string): URL to send the request to
         params (dict, optional): query parameters to send with the request
         json_body (dict, optional): payload to be sent as JSON
-        token (string, optional): access token to authenticate the request
         headers (dict, optional): additional HTTP headers to send with the
             request (e.g., a custom 'Authorization' header); these take
-            precedence over the headers determined for the given token
+            precedence over the headers determined for the connection's
+            token
 
     Returns:
         Response (requests.Response)
     """
-    all_headers = {**_auth_headers(token), **(headers or {})}
-    return rest_common.request(method, url, params=params, json_body=json_body, headers=all_headers)
+    all_headers = {**_auth_headers(conn.token), **(headers or {})}
+    return rest_common.request(method, url, params=params, json_body=json_body,
+                               headers=all_headers, timeout=conn.timeout)
 
 
-def _follow_pagination(first_resp):
+def _follow_pagination(conn, first_resp):
     """
     Generator over the pages of a paginated GitHub API response.
 
@@ -94,6 +101,7 @@ def _follow_pagination(first_resp):
     they include all query parameters of the initial request.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API
         first_resp (requests.Response): response for the first page
 
     Yields:
@@ -105,7 +113,7 @@ def _follow_pagination(first_resp):
         next_url = resp.links.get("next", {}).get("url")
         if not next_url:
             break
-        resp = _request("GET", next_url)
+        resp = _request(conn, "GET", next_url)
 
 
 def _create_app_jwt(app_id, private_key):
@@ -141,7 +149,7 @@ def _create_app_jwt(app_id, private_key):
     return f"{signing_input}.{b64url_encode(signature)}"
 
 
-def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=MAX_PER_PAGE, token=None):
+def list_issue_comments(conn, repo_name, pr_number, per_page=MAX_PER_PAGE):
     """
     Lists the comments of a pull request (via its issue comments).
 
@@ -149,21 +157,19 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
     'GET /repos/{owner}/{repo}/issues/{issue_number}/comments'.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API
         repo_name (string): full name of the repository (e.g. 'user/repo')
         pr_number (int): number of the pull request
-        api_url (string, optional): base URL of the GitHub API
-            (default: DEFAULT_API_URL)
         per_page (int): number of results per page
-        token (string, optional): access token to authenticate the request
 
     Returns:
         List of comments (each comment represented by a dictionary)
     """
-    url = f"{api_url}/repos/{repo_name}/issues/{pr_number}/comments"
-    resp = _request("GET", url, params={"per_page": per_page}, token=token)
+    url = f"{conn.api_url}/repos/{repo_name}/issues/{pr_number}/comments"
+    resp = _request(conn, "GET", url, params={"per_page": per_page})
 
     comments = []
-    for page in _follow_pagination(resp):
+    for page in _follow_pagination(conn, resp):
         comments.extend(page)
 
     logging.debug(f"list_issue_comments(): retrieved {len(comments)} comments "
@@ -171,7 +177,7 @@ def list_issue_comments(repo_name, pr_number, api_url=DEFAULT_API_URL, per_page=
     return comments
 
 
-def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None):
+def get_issue_comment(conn, repo_name, comment_id):
     """
     Gets a single comment to a pull request.
 
@@ -179,24 +185,22 @@ def get_issue_comment(repo_name, comment_id, api_url=DEFAULT_API_URL, token=None
     'GET /repos/{owner}/{repo}/issues/comments/{comment_id}'.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API
         repo_name (string): full name of the repository (e.g. 'user/repo')
         comment_id (int): id of the comment
-        api_url (string, optional): base URL of the GitHub API
-            (default: DEFAULT_API_URL)
-        token (string, optional): access token to authenticate the request
 
     Returns:
         Comment represented by a dictionary
     """
-    url = f"{api_url}/repos/{repo_name}/issues/comments/{comment_id}"
-    resp = _request("GET", url, token=token)
+    url = f"{conn.api_url}/repos/{repo_name}/issues/comments/{comment_id}"
+    resp = _request(conn, "GET", url)
 
     comment = resp.json()
     logging.debug(f"get_issue_comment(): retrieved comment {comment_id} of repo {repo_name}")
     return comment
 
 
-def get_pull(repo_name, pr_number, api_url=DEFAULT_API_URL, token=None):
+def get_pull(conn, repo_name, pr_number):
     """
     Gets a single pull request.
 
@@ -208,24 +212,22 @@ def get_pull(repo_name, pr_number, api_url=DEFAULT_API_URL, token=None):
     of the pull request.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API
         repo_name (string): full name of the repository (e.g. 'user/repo')
         pr_number (int): number of the pull request
-        api_url (string, optional): base URL of the GitHub API
-            (default: DEFAULT_API_URL)
-        token (string, optional): access token to authenticate the request
 
     Returns:
         Pull request represented by a dictionary
     """
-    url = f"{api_url}/repos/{repo_name}/pulls/{pr_number}"
-    resp = _request("GET", url, token=token)
+    url = f"{conn.api_url}/repos/{repo_name}/pulls/{pr_number}"
+    resp = _request(conn, "GET", url)
 
     pr = resp.json()
     logging.debug(f"get_pull(): retrieved PR {pr_number} of repo {repo_name}")
     return pr
 
 
-def create_issue_comment(repo_name, pr_number, body, token, api_url=DEFAULT_API_URL):
+def create_issue_comment(conn, repo_name, pr_number, body):
     """
     Creates a comment to a pull request.
 
@@ -233,19 +235,17 @@ def create_issue_comment(repo_name, pr_number, body, token, api_url=DEFAULT_API_
     'POST /repos/{owner}/{repo}/issues/{issue_number}/comments'.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API (requires
+            a token with permission to create comments)
         repo_name (string): full name of the repository (e.g. 'user/repo')
         pr_number (int): number of the pull request
         body (string): body of the comment to be created
-        token (string): access token to authenticate the request (required,
-            since creating comments is only possible for authenticated users)
-        api_url (string, optional): base URL of the GitHub API
-            (default: DEFAULT_API_URL)
 
     Returns:
         Created comment represented by a dictionary
     """
-    url = f"{api_url}/repos/{repo_name}/issues/{pr_number}/comments"
-    resp = _request("POST", url, json_body={"body": body}, token=token)
+    url = f"{conn.api_url}/repos/{repo_name}/issues/{pr_number}/comments"
+    resp = _request(conn, "POST", url, json_body={"body": body})
 
     comment = resp.json()
     logging.debug(f"create_issue_comment(): created comment {comment.get('id')} "
@@ -253,7 +253,7 @@ def create_issue_comment(repo_name, pr_number, body, token, api_url=DEFAULT_API_
     return comment
 
 
-def edit_issue_comment(repo_name, comment_id, body, token, api_url=DEFAULT_API_URL):
+def edit_issue_comment(conn, repo_name, comment_id, body):
     """
     Edits a comment to a pull request.
 
@@ -261,26 +261,25 @@ def edit_issue_comment(repo_name, comment_id, body, token, api_url=DEFAULT_API_U
     'PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}'.
 
     Args:
+        conn (rest_common.Connection): connection to the GitHub API (requires
+            a token with permission to edit comments)
         repo_name (string): full name of the repository (e.g. 'user/repo')
         comment_id (int): id of the comment to be edited
         body (string): new body of the comment
-        token (string): access token to authenticate the request (required,
-            since editing comments is only possible for authenticated users)
-        api_url (string, optional): base URL of the GitHub API
-            (default: DEFAULT_API_URL)
 
     Returns:
         Updated comment represented by a dictionary
     """
-    url = f"{api_url}/repos/{repo_name}/issues/comments/{comment_id}"
-    resp = _request("PATCH", url, json_body={"body": body}, token=token)
+    url = f"{conn.api_url}/repos/{repo_name}/issues/comments/{comment_id}"
+    resp = _request(conn, "PATCH", url, json_body={"body": body})
 
     comment = resp.json()
     logging.debug(f"edit_issue_comment(): edited comment {comment_id} of repo {repo_name}")
     return comment
 
 
-def create_installation_access_token(app_id, private_key, installation_id, api_url=DEFAULT_API_URL):
+def create_installation_access_token(app_id, private_key, installation_id, api_url=DEFAULT_API_URL,
+                                     timeout=None):
     """
     Creates an installation access token for a GitHub App installation.
 
@@ -300,6 +299,9 @@ def create_installation_access_token(app_id, private_key, installation_id, api_u
             created for
         api_url (string, optional): base URL of the GitHub API
             (default: DEFAULT_API_URL)
+        timeout (float or tuple, optional): how long to wait for the server
+            to send data before giving up (see requests documentation);
+            None (the default) waits indefinitely
 
     Returns:
         Installation access token info represented by a dictionary
@@ -307,7 +309,8 @@ def create_installation_access_token(app_id, private_key, installation_id, api_u
     """
     url = f"{api_url}/app/installations/{installation_id}/access_tokens"
     jwt = _create_app_jwt(app_id, private_key)
-    resp = _request("POST", url, headers={"Authorization": f"Bearer {jwt}"})
+    resp = rest_common.request("POST", url, headers={"Authorization": f"Bearer {jwt}"},
+                               timeout=timeout)
 
     token_info = resp.json()
     logging.debug(f"create_installation_access_token(): created access token "

@@ -14,142 +14,142 @@ import os
 from unittest.mock import patch
 
 # Third party imports (anything installed into the local Python environment)
-from gitlab.exceptions import GitlabAuthenticationError, GitlabHttpError
 import pytest
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
 from connections import gitlab
+from connections import rest_common
 from tools import config
 
 
 PAT_ENV_VAR_NAME = "GITLAB_PROJECT_ACCESS_TOKEN"
 ACCESS_TOKEN = "gl_access_token_123"
 
-CFG = config.read_config()
-GITLAB_CFG = CFG[config.SECTION_GITLAB]
-INSTANCE_URL = GITLAB_CFG.get(config.GITLAB_SETTING_INSTANCE_URL)
-API_TIMEOUT = int(GITLAB_CFG.get(config.GITLAB_SETTING_API_TIMEOUT))
+INSTANCE_URL = "https://gitlab.example.com"
+API_TIMEOUT = 12
+API_URL = f"{INSTANCE_URL}/api/v4"
 
 
-class MockCurrentUser:
-    pass
+def mock_read_config():
+    """Provides a config with a GitLab section mimicking a bot configuration."""
+    return {
+        config.SECTION_GITLAB: {
+            config.GITLAB_SETTING_API_URL: API_URL,
+            config.GITLAB_SETTING_API_TIMEOUT: str(API_TIMEOUT),
+        }
+    }
 
 
-class MockObjects:
-    pass
+@pytest.fixture(autouse=True)
+def reset_connection():
+    """Resets the module-level connection before and after each test."""
+    gitlab._conn = None
+    yield
+    gitlab._conn = None
 
 
-class MockGitlab:
-    # python-gitlab Gitlab class has lots of arguments and attributes
-    # Only the ones currently used are included here
-    def __init__(self, url=None, private_token=None, timeout=None, retry_transient_errors=False):
-        if not url:
-            url = "https://gitlab.com"
-        self.url = url
-        self.private_token = private_token
-        self.retry_transient_errors = retry_transient_errors
-        self.timeout = timeout
-        self.user = None
-        self._objects = MockObjects()
-        self._objects.CurrentUser = MockCurrentUser
+# Tests for connect()
 
-        if not self.private_token:
-            raise ValueError("'private_token' not set")
+def test_connect_builds_connection(monkeypatch):
+    """connect() builds a Connection from config values and the access token."""
+    monkeypatch.setattr(config, 'read_config', mock_read_config)
+    monkeypatch.setenv(PAT_ENV_VAR_NAME, ACCESS_TOKEN)
 
-    def auth(self):
-        # Set 'user' when calling auth()
-        self.user = self._objects.CurrentUser()
-
-
-# Test verify_connection()
-def test_verify_connection(capfd):
-    # Token is valid and current user is successfully retrieved and stored
-    mock_gl = MockGitlab(private_token="irrelevant-for-auth-but-needed-or-constructor-would-raise-ValueError")
-    with patch.object(mock_gl, "auth", wraps=mock_gl.auth) as mock_auth:
-        # verify_connection() calls gl.auth() and checks gl.user;
-        # MockGitlab.auth() and thus mock_gl.auth() sets user without any network I/O.
-        gitlab.verify_connection(mock_gl)
-        mock_auth.assert_called_once()
-
-    with patch.object(MockGitlab, "auth") as mock_auth:
-        # Token is invalid - should exit
-        INVALID_TOKEN_MSG = "Invalid access token"
-        mock_auth.side_effect = GitlabAuthenticationError(INVALID_TOKEN_MSG)
-        with pytest.raises(SystemExit):
-            gitlab.verify_connection(mock_gl)
-        assert INVALID_TOKEN_MSG in capfd.readouterr().err
-
-        # HTTP error occurs - should exit
-        HTTP_ERROR_MSG = "Unable to retrieve user"
-        mock_auth.side_effect = GitlabHttpError(HTTP_ERROR_MSG)
-        with pytest.raises(SystemExit):
-            gitlab.verify_connection(mock_gl)
-        assert HTTP_ERROR_MSG in capfd.readouterr().err
-
-        # 'user' is not of type 'CurrentUser' - should exit
-        # Make auth() do nothing
-        mock_auth.side_effect = None
-        mock_gl.user = "Not CurrentUser"
-        with pytest.raises(SystemExit):
-            gitlab.verify_connection(mock_gl)
-        # Error message should mention the 'user' attribute and the 'CurrentUser' type
-        err_msg = capfd.readouterr().err
-        assert "'user'" in err_msg
-        assert "'CurrentUser'" in err_msg
-
-
-# Test connect()
-@patch("connections.gitlab.gitlab.Gitlab", MockGitlab)
-def test_connect(capfd):
-    # connect() is expected to read the access token from the environment
-    # variable $GITLAB_PROJECT_ACCESS_TOKEN (defined via constant PAT_ENV_VAR_NAME)
-    os.environ[PAT_ENV_VAR_NAME] = ACCESS_TOKEN
-    with patch("connections.gitlab.verify_connection") as mock_verify_connection:
+    with patch("connections.gitlab.gitlab_rest.get_current_user") as mock_get_current_user:
         gitlab.connect()
-        # Verify that connect() called verify_connection()
-        mock_verify_connection.assert_called()
-    # connect() creates the client via
-    # gitlab.Gitlab(url, access_token, timeout=timeout, retry_transient_errors=True)
-    # with 'url' and 'timeout' from the bot's config and 'access_token' from the
-    # environment variable 'GITLAB_PROJECT_ACCESS_TOKEN', and stores it as module-level
-    # '_gl'. Since Gitlab is patched with MockGitlab, which simply stores all
-    # constructor arguments as attributes, the asserts below verify that connect()
-    # passed the expected values.
-    gl = gitlab._gl
-    assert isinstance(gl, MockGitlab)
-    assert gl.url == INSTANCE_URL
-    assert gl.private_token == ACCESS_TOKEN
-    assert gl.timeout == API_TIMEOUT
-    assert gl.retry_transient_errors is True
-    # connect() should unset environment variable 'GITLAB_PROJECT_ACCESS_TOKEN'
+
+        # verification is performed via gitlab_rest.get_current_user()
+        mock_get_current_user.assert_called_once()
+        conn = mock_get_current_user.call_args[0][0]
+
+    # connection carries the API URL as configured (no derivation), the token
+    # from the environment variable, and the configured timeout
+    assert isinstance(conn, rest_common.Connection)
+    assert conn.api_url == API_URL
+    assert conn.token == ACCESS_TOKEN
+    assert conn.timeout == API_TIMEOUT
+
+    # connect() stores the connection as module-level '_conn'
+    assert gitlab._conn == conn
+
+    # connect() unsets the environment variable holding the access token
     assert os.getenv(PAT_ENV_VAR_NAME) is None
 
-    # Test with missing environment variable 'GITLAB_PROJECT_ACCESS_TOKEN' - should exit
+
+def test_connect_tolerates_trailing_slash_in_api_url(monkeypatch):
+    """A trailing slash in the configured API URL does not break API calls
+    (URLs are joined as '{api_url}/{endpoint}')."""
+    cfg = mock_read_config()
+    cfg[config.SECTION_GITLAB][config.GITLAB_SETTING_API_URL] = API_URL + '/'
+    monkeypatch.setattr(config, 'read_config', lambda: cfg)
+    monkeypatch.setenv(PAT_ENV_VAR_NAME, ACCESS_TOKEN)
+
+    with patch("connections.gitlab.gitlab_rest.get_current_user"):
+        gitlab.connect()
+
+    assert gitlab._conn.api_url == API_URL
+
+
+def test_connect_missing_api_url_exits(monkeypatch, capfd):
+    """A missing API URL setting is fatal (fail early at startup)."""
+    cfg = mock_read_config()
+    del cfg[config.SECTION_GITLAB][config.GITLAB_SETTING_API_URL]
+    monkeypatch.setattr(config, 'read_config', lambda: cfg)
+    monkeypatch.setenv(PAT_ENV_VAR_NAME, ACCESS_TOKEN)
+
+    with patch("connections.gitlab.gitlab_rest.get_current_user") as mock_get_current_user:
+        with pytest.raises(SystemExit):
+            gitlab.connect()
+
+        # the missing setting is detected before any API call is attempted
+        mock_get_current_user.assert_not_called()
+
+    # error message mentions the missing setting
+    assert config.GITLAB_SETTING_API_URL in capfd.readouterr().err
+
+
+def test_connect_missing_token_exits(monkeypatch, capfd):
+    """A missing access token is fatal (bot's logging.error exits)."""
+    monkeypatch.setattr(config, 'read_config', mock_read_config)
+    monkeypatch.delenv(PAT_ENV_VAR_NAME, raising=False)
+
     with pytest.raises(SystemExit):
         gitlab.connect()
-    # Error message should mention the environment variable
+
+    # error message mentions the environment variable
     assert PAT_ENV_VAR_NAME in capfd.readouterr().err
 
 
-# Test get_instance()
-def test_get_instance():
-    gitlab._gl = None
-    mock_gl = MockGitlab(private_token=ACCESS_TOKEN)
+def test_connect_verification_failure_exits(monkeypatch, capfd):
+    """A failed connection verification (e.g. invalid token) is fatal."""
+    monkeypatch.setattr(config, 'read_config', mock_read_config)
+    monkeypatch.setenv(PAT_ENV_VAR_NAME, ACCESS_TOKEN)
 
-    # To be used as mock connect()
-    def set_gl():
-        gitlab._gl = mock_gl
+    def raise_auth_error(conn):
+        raise rest_common.APIAuthError("401 Unauthorized")
 
-    # No existing connection - Connect and return
-    with patch("connections.gitlab.connect", side_effect=set_gl) as mock_connect:
-        gl = gitlab.get_instance()
-        mock_connect.assert_called_once()
-        assert gl is gitlab._gl
-        assert gl is mock_gl
+    with patch("connections.gitlab.gitlab_rest.get_current_user", side_effect=raise_auth_error):
+        with pytest.raises(SystemExit):
+            gitlab.connect()
 
-    # Existing connection - Verify and return
-    with patch("connections.gitlab.connect") as mock_connect:
-        with patch("connections.gitlab.verify_connection") as mock_verify_connection:
-            gl = gitlab.get_instance()
-            mock_verify_connection.assert_called()
-            mock_connect.assert_not_called()
+    assert "Failed to verify GitLab connection" in capfd.readouterr().err
+
+
+# Tests for get_instance()
+
+def test_get_instance_creates_connection_once(monkeypatch):
+    """Repeated get_instance() calls return the cached connection without
+    re-connecting or re-verifying."""
+    monkeypatch.setattr(config, 'read_config', mock_read_config)
+    monkeypatch.setenv(PAT_ENV_VAR_NAME, ACCESS_TOKEN)
+
+    with patch("connections.gitlab.gitlab_rest.get_current_user") as mock_get_current_user:
+        conn = gitlab.get_instance()
+        assert isinstance(conn, rest_common.Connection)
+        assert conn.api_url == API_URL
+        assert conn.token == ACCESS_TOKEN
+
+        # further calls return the same connection and do not trigger
+        # additional verifications
+        assert gitlab.get_instance() is conn
+        assert mock_get_current_user.call_count == 1

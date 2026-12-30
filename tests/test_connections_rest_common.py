@@ -8,6 +8,9 @@
 #
 # license: GPLv2
 #
+# Third party imports (anything installed into the local Python environment)
+import pytest
+
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
 from connections import rest_common
 
@@ -22,6 +25,36 @@ class MockResponse:
 
     def json(self):
         return self._json_data
+
+
+# Tests for Connection
+
+def test_connection_stores_all_fields():
+    """A Connection stores api_url, token and timeout as given."""
+    conn = rest_common.Connection(api_url='https://gitlab.example.com/api/v4',
+                                  token='some-token',
+                                  timeout=10)
+
+    assert conn.api_url == 'https://gitlab.example.com/api/v4'
+    assert conn.token == 'some-token'
+    assert conn.timeout == 10
+
+
+def test_connection_defaults():
+    """Without optional arguments, token is empty and timeout is None."""
+    conn = rest_common.Connection(api_url='https://api.github.com')
+
+    assert conn.api_url == 'https://api.github.com'
+    assert conn.token == ''
+    assert conn.timeout is None
+
+
+def test_connection_is_immutable():
+    """A Connection cannot be modified after creation (frozen dataclass)."""
+    conn = rest_common.Connection(api_url='https://api.github.com', token='tok')
+
+    with pytest.raises(Exception):
+        conn.token = 'other-token'
 
 
 # Tests for request

@@ -23,7 +23,6 @@ import sys
 # (none yet)
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from .git import get_git_hosting_platform, SUPPORTED_GIT_HOSTS
 from .logging import error
 
 # define configuration constants
@@ -103,14 +102,21 @@ GIT_SETTING_HOSTING_PLATFORM = 'hosting_platform'
 
 SECTION_GITHUB = 'github'
 GITHUB_SETTING_API_TIMEOUT = 'api_timeout'
+GITHUB_SETTING_API_URL = 'api_url'
 GITHUB_SETTING_APP_ID = 'app_id'
 GITHUB_SETTING_APP_NAME = 'app_name'
 GITHUB_SETTING_INSTALLATION_ID = 'installation_id'
+# setting was removed and replaced by GITHUB_SETTING_API_URL
+# (kept for the forbidden settings check)
+GITHUB_SETTING_INSTANCE_URL = 'instance_url'
 GITHUB_SETTING_PRIVATE_KEY = 'private_key'
 
 SECTION_GITLAB = 'gitlab'
 GITLAB_SETTING_API_TIMEOUT = 'api_timeout'
+GITLAB_SETTING_API_URL = 'api_url'
 GITLAB_SETTING_BOT_NAME = 'bot_name'
+# setting was removed and replaced by GITLAB_SETTING_API_URL
+# (kept for the forbidden settings check)
 GITLAB_SETTING_INSTANCE_URL = 'instance_url'
 
 SECTION_JOB_MANAGER = 'job_manager'
@@ -179,6 +185,22 @@ FORBIDDEN_CONFIG = {
             f"'{SUBMITTED_JOB_COMMENTS_SETTING_BUILD_FOR_ARCH}' and '{SUBMITTED_JOB_COMMENTS_SETTING_JOBDIR}'. "
             "See app.cfg.example for details."
         )
+    ],
+    SECTION_GITHUB: [
+        (
+            GITHUB_SETTING_INSTANCE_URL,
+            f"Config invalid: '{GITHUB_SETTING_INSTANCE_URL}' was removed and replaced by "
+            f"'{GITHUB_SETTING_API_URL}' ('https://api.github.com' for github.com; "
+            "'https://HOSTNAME/api/v3' for GitHub Enterprise Server). See app.cfg.example for details."
+        )
+    ],
+    SECTION_GITLAB: [
+        (
+            GITLAB_SETTING_INSTANCE_URL,
+            f"Config invalid: '{GITLAB_SETTING_INSTANCE_URL}' was removed and replaced by "
+            f"'{GITLAB_SETTING_API_URL}' (includes the '/api/v4' path, "
+            "e.g. 'https://gitlab.com/api/v4'). See app.cfg.example for details."
+        )
     ]
 }
 
@@ -218,6 +240,10 @@ def check_cfg_settings(req_settings, path="app.cfg"):
         None (implicitly)
     """
     # TODO argument path is not being used
+    # imports are done here rather than at module level to avoid a circular
+    # import: this module is imported by tools.git (among others)
+    from .git import get_git_hosting_platform, SUPPORTED_GIT_HOSTS
+
     cfg = read_config()
     git_host = get_git_hosting_platform(cfg)
     # iterate over keys in req_settings which correspond to sections ([name])

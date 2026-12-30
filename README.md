@@ -463,6 +463,13 @@ api_timeout = 10
 Time limit for requests to GitHub's REST API.
 
 ```ini
+api_url = https://api.github.com
+```
+
+The base URL of the GitHub API. Use `https://api.github.com` when connecting to github.com; for GitHub Enterprise Server
+instances, use `https://HOSTNAME/api/v3` (replace `HOSTNAME` with the hostname of your instance).
+
+```ini
 app_id = 123456
 ```
 
@@ -521,10 +528,11 @@ Used for the same purpose as the [`app_name` setting](#github-app-name) in the `
 documentation for more details.
 
 ```ini
-instance_url = https://gitlab.com
+api_url = https://gitlab.com/api/v4
 ```
 
-The base URL of your GitLab instance. This is where the bot will connect to.
+The base URL of the GitLab API; it includes the `/api/v4` path. Replace `gitlab.com` with the hostname of your GitLab
+instance if you are not using gitlab.com.
 
 #### `[bot_control]` section
 

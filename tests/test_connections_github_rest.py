@@ -29,6 +29,12 @@ COMMENT_ID = 1
 APP_ID = 12345
 INSTALLATION_ID = 67890
 TOKEN = 'ghst_abcdefghijklmnopqrstuvwxyz0123456789'
+TIMEOUT = 10
+
+
+def make_conn(token=TOKEN, timeout=TIMEOUT):
+    """Builds a Connection for the fictional GitHub Enterprise Server instance."""
+    return rest_common.Connection(api_url=GITHUB_API_URL, token=token, timeout=timeout)
 
 
 class MockResponse:
@@ -91,13 +97,16 @@ def test_list_issue_comments_single_page(monkeypatch, sample_comments):
 
     monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
-    comments = github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+    comments = github_rest.list_issue_comments(make_conn(), REPO_NAME, PR_NUMBER)
 
     assert comments == sample_comments
     assert len(calls) == 1
     expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/{PR_NUMBER}/comments"
     assert calls[0][0] == expected_url
     assert calls[0][1]['params'] == {'per_page': 100}
+    # token and timeout are taken from the connection
+    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+    assert calls[0][1]['timeout'] == TIMEOUT
 
 
 def test_list_issue_comments_follows_pagination(monkeypatch, sample_comments):
@@ -109,19 +118,22 @@ def test_list_issue_comments_follows_pagination(monkeypatch, sample_comments):
                      headers={'Link': f'<{next_page_url}>; rel="next"'}),
         MockResponse(third_comment),
     ]
-    urls = []
+    calls = []
 
     def mock_get(url, **kwargs):
-        urls.append(url)
-        return responses[len(urls) - 1]
+        calls.append((url, kwargs))
+        return responses[len(calls) - 1]
 
     monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
-    comments = github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+    comments = github_rest.list_issue_comments(make_conn(), REPO_NAME, PR_NUMBER)
 
     assert comments == sample_comments + third_comment
-    assert len(urls) == 2
-    assert urls[1] == next_page_url
+    assert len(calls) == 2
+    assert calls[1][0] == next_page_url
+    # token and timeout are also applied to the request for the next page
+    assert calls[1][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+    assert calls[1][1]['timeout'] == TIMEOUT
 
 
 def test_list_issue_comments_not_found(monkeypatch):
@@ -130,7 +142,7 @@ def test_list_issue_comments_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
-        github_rest.list_issue_comments('owner/nonexistent', PR_NUMBER, api_url=GITHUB_API_URL)
+        github_rest.list_issue_comments(make_conn(), 'owner/nonexistent', PR_NUMBER)
 
 
 def test_list_issue_comments_other_error(monkeypatch):
@@ -139,7 +151,26 @@ def test_list_issue_comments_other_error(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': 'Server Error'}, status_code=500))
 
     with pytest.raises(github_rest.APIError):
-        github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+        github_rest.list_issue_comments(make_conn(), REPO_NAME, PR_NUMBER)
+
+
+def test_list_issue_comments_unauthenticated(monkeypatch, sample_comments):
+    """A connection without a token results in no Authorization header."""
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(sample_comments)
+
+    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
+
+    github_rest.list_issue_comments(make_conn(token=''), REPO_NAME, PR_NUMBER)
+
+    assert len(calls) == 1
+    headers = calls[0][1].get('headers') or {}
+    assert 'Authorization' not in headers
+    # timeout is still applied
+    assert calls[0][1]['timeout'] == TIMEOUT
 
 
 # Tests for get_issue_comment
@@ -154,7 +185,7 @@ def test_get_issue_comment(monkeypatch, sample_comments):
 
     monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
-    comment = github_rest.get_issue_comment(REPO_NAME, COMMENT_ID, api_url=GITHUB_API_URL)
+    comment = github_rest.get_issue_comment(make_conn(), REPO_NAME, COMMENT_ID)
 
     assert comment == sample_comments[0]
     expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/comments/{COMMENT_ID}"
@@ -167,43 +198,133 @@ def test_get_issue_comment_not_found(monkeypatch):
                         lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
 
     with pytest.raises(github_rest.APINotFound):
-        github_rest.get_issue_comment(REPO_NAME, 12345, api_url=GITHUB_API_URL)
+        github_rest.get_issue_comment(make_conn(), REPO_NAME, 12345)
 
 
-# Tests for authenticated requests
+# Tests for get_pull
 
-def test_list_issue_comments_with_token(monkeypatch, sample_comments):
-    """A provided token is sent as a Bearer token in the Authorization header."""
+@pytest.fixture
+def sample_pr():
+    return {
+        "number": PR_NUMBER,
+        "title": "Add Awesome Software 1.2.3",
+        "base": {"ref": "main"},
+        "merged": False,
+        "state": "open",
+    }
+
+
+def test_get_pull(monkeypatch, sample_pr):
+    """A single pull request is returned as a dict."""
     calls = []
 
     def mock_get(url, **kwargs):
         calls.append((url, kwargs))
-        return MockResponse(sample_comments)
+        return MockResponse(sample_pr)
 
     monkeypatch.setattr(rest_common.requests, 'get', mock_get)
 
-    github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
+    pr = github_rest.get_pull(make_conn(), REPO_NAME, PR_NUMBER)
 
-    assert len(calls) == 1
-    headers = calls[0][1]['headers']
-    assert headers['Authorization'] == f'Bearer {TOKEN}'
+    assert pr == sample_pr
+    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/pulls/{PR_NUMBER}"
+    assert calls[0][0] == expected_url
+    # token and timeout are taken from the connection
+    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+    assert calls[0][1]['timeout'] == TIMEOUT
 
 
-def test_list_issue_comments_without_token(monkeypatch, sample_comments):
-    """Without a token no Authorization header is sent."""
+def test_get_pull_not_found(monkeypatch):
+    """Unknown repository/PR raises APINotFound."""
+    monkeypatch.setattr(rest_common.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
+
+    with pytest.raises(github_rest.APINotFound):
+        github_rest.get_pull(make_conn(), REPO_NAME, 99999)
+
+
+def test_get_pull_auth_error(monkeypatch):
+    """Insufficient permissions for a private repo (HTTP 403) raise APIAuthError."""
+    monkeypatch.setattr(rest_common.requests, 'get',
+                        lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
+
+    with pytest.raises(github_rest.APIAuthError):
+        github_rest.get_pull(make_conn(), REPO_NAME, PR_NUMBER)
+
+
+# Tests for creating and editing issue comments
+
+COMMENT_BODY = 'job submitted!'
+
+
+def test_create_issue_comment(monkeypatch):
+    """Creates a comment and returns the created comment as a dict."""
+    created = {"id": COMMENT_ID, "body": COMMENT_BODY}
     calls = []
 
-    def mock_get(url, **kwargs):
+    def mock_post(url, **kwargs):
         calls.append((url, kwargs))
-        return MockResponse(sample_comments)
+        return MockResponse(created)
 
-    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
+    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
 
-    github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
+    comment = github_rest.create_issue_comment(make_conn(), REPO_NAME, PR_NUMBER, COMMENT_BODY)
 
-    assert len(calls) == 1
-    headers = calls[0][1].get('headers') or {}
-    assert 'Authorization' not in headers
+    assert comment == created
+    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/{PR_NUMBER}/comments"
+    assert calls[0][0] == expected_url
+    # token is sent as a Bearer token in the Authorization header
+    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+    # comment body is sent as JSON payload
+    assert calls[0][1]['json'] == {'body': COMMENT_BODY}
+
+
+def test_create_issue_comment_not_found(monkeypatch):
+    """Unknown repository/PR raises APINotFound."""
+    monkeypatch.setattr(rest_common.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
+
+    with pytest.raises(github_rest.APINotFound):
+        github_rest.create_issue_comment(make_conn(), REPO_NAME, PR_NUMBER, COMMENT_BODY)
+
+
+def test_create_issue_comment_auth_error(monkeypatch):
+    """Invalid token (HTTP 401) raises APIAuthError."""
+    monkeypatch.setattr(rest_common.requests, 'post',
+                        lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
+
+    with pytest.raises(github_rest.APIAuthError):
+        github_rest.create_issue_comment(make_conn(token='invalid'), REPO_NAME, PR_NUMBER, COMMENT_BODY)
+
+
+def test_edit_issue_comment(monkeypatch):
+    """Edits a comment and returns the updated comment as a dict."""
+    edited = {"id": COMMENT_ID, "body": COMMENT_BODY + ' (updated)'}
+    calls = []
+
+    def mock_patch(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse(edited)
+
+    monkeypatch.setattr(rest_common.requests, 'patch', mock_patch)
+
+    comment = github_rest.edit_issue_comment(make_conn(), REPO_NAME, COMMENT_ID,
+                                             COMMENT_BODY + ' (updated)')
+
+    assert comment == edited
+    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/comments/{COMMENT_ID}"
+    assert calls[0][0] == expected_url
+    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
+    assert calls[0][1]['json'] == {'body': COMMENT_BODY + ' (updated)'}
+
+
+def test_edit_issue_comment_not_found(monkeypatch):
+    """Unknown comment id raises APINotFound."""
+    monkeypatch.setattr(rest_common.requests, 'patch',
+                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
+
+    with pytest.raises(github_rest.APINotFound):
+        github_rest.edit_issue_comment(make_conn(), REPO_NAME, 12345, COMMENT_BODY)
 
 
 # Tests for create_installation_access_token
@@ -259,7 +380,8 @@ def test_create_installation_access_token(monkeypatch, rsa_key_pair):
     monkeypatch.setattr(rest_common.requests, 'post', mock_post)
 
     result = github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
-                                                          INSTALLATION_ID, api_url=GITHUB_API_URL)
+                                                          INSTALLATION_ID, api_url=GITHUB_API_URL,
+                                                          timeout=TIMEOUT)
 
     # response is returned as dict
     assert result == response_data
@@ -275,6 +397,25 @@ def test_create_installation_access_token(monkeypatch, rsa_key_pair):
     assert claims['iss'] == str(APP_ID)
     # expiration must be at most 10 minutes after issuance (GitHub requirement)
     assert 0 < claims['exp'] - claims['iat'] <= 600
+
+    # timeout is passed on to the request
+    assert calls[0][1]['timeout'] == TIMEOUT
+
+
+def test_create_installation_access_token_timeout_default(monkeypatch, rsa_key_pair):
+    """Without an explicit timeout, None is passed to the underlying request."""
+    calls = []
+
+    def mock_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return MockResponse({'token': TOKEN, 'expires_at': '2027-01-01T00:00:00Z'})
+
+    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
+
+    github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
+                                                 INSTALLATION_ID, api_url=GITHUB_API_URL)
+
+    assert calls[0][1]['timeout'] is None
 
 
 def test_create_installation_access_token_error(monkeypatch, rsa_key_pair):
@@ -295,156 +436,3 @@ def test_create_installation_access_token_forbidden(monkeypatch, rsa_key_pair):
     with pytest.raises(github_rest.APIAuthError):
         github_rest.create_installation_access_token(APP_ID, rsa_key_pair['private_key_pem'],
                                                      INSTALLATION_ID, api_url=GITHUB_API_URL)
-
-
-def test_list_issue_comments_with_token_auth_error(monkeypatch):
-    """An invalid token (HTTP 401) raises APIAuthError."""
-    monkeypatch.setattr(rest_common.requests, 'get',
-                        lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
-
-    with pytest.raises(github_rest.APIAuthError):
-        github_rest.list_issue_comments(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
-
-
-# Tests for get_pull
-
-@pytest.fixture
-def sample_pr():
-    return {
-        "number": PR_NUMBER,
-        "title": "Add Awesome Software 1.2.3",
-        "base": {"ref": "main"},
-        "merged": False,
-        "state": "open",
-    }
-
-
-def test_get_pull(monkeypatch, sample_pr):
-    """A single pull request is returned as a dict."""
-    calls = []
-
-    def mock_get(url, **kwargs):
-        calls.append((url, kwargs))
-        return MockResponse(sample_pr)
-
-    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
-
-    pr = github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
-
-    assert pr == sample_pr
-    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/pulls/{PR_NUMBER}"
-    assert calls[0][0] == expected_url
-    # a provided token is sent as a Bearer token in the Authorization header
-    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
-
-
-def test_get_pull_without_token(monkeypatch, sample_pr):
-    """Without a token no Authorization header is sent (public repos)."""
-    calls = []
-
-    def mock_get(url, **kwargs):
-        calls.append((url, kwargs))
-        return MockResponse(sample_pr)
-
-    monkeypatch.setattr(rest_common.requests, 'get', mock_get)
-
-    github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL)
-
-    headers = calls[0][1].get('headers') or {}
-    assert 'Authorization' not in headers
-
-
-def test_get_pull_not_found(monkeypatch):
-    """Unknown repository/PR raises APINotFound."""
-    monkeypatch.setattr(rest_common.requests, 'get',
-                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
-
-    with pytest.raises(github_rest.APINotFound):
-        github_rest.get_pull(REPO_NAME, 99999, api_url=GITHUB_API_URL, token=TOKEN)
-
-
-def test_get_pull_auth_error(monkeypatch):
-    """Insufficient permissions for a private repo (HTTP 403) raise APIAuthError."""
-    monkeypatch.setattr(rest_common.requests, 'get',
-                        lambda url, **kwargs: MockResponse({'message': 'Forbidden'}, status_code=403))
-
-    with pytest.raises(github_rest.APIAuthError):
-        github_rest.get_pull(REPO_NAME, PR_NUMBER, api_url=GITHUB_API_URL, token=TOKEN)
-
-
-# Tests for creating and editing issue comments
-
-COMMENT_BODY = 'job submitted!'
-
-
-def test_create_issue_comment(monkeypatch):
-    """Creates a comment and returns the created comment as a dict."""
-    created = {"id": COMMENT_ID, "body": COMMENT_BODY}
-    calls = []
-
-    def mock_post(url, **kwargs):
-        calls.append((url, kwargs))
-        return MockResponse(created)
-
-    monkeypatch.setattr(rest_common.requests, 'post', mock_post)
-
-    comment = github_rest.create_issue_comment(REPO_NAME, PR_NUMBER, COMMENT_BODY,
-                                               TOKEN, api_url=GITHUB_API_URL)
-
-    assert comment == created
-    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/{PR_NUMBER}/comments"
-    assert calls[0][0] == expected_url
-    # token is sent as a Bearer token in the Authorization header
-    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
-    # comment body is sent as JSON payload
-    assert calls[0][1]['json'] == {'body': COMMENT_BODY}
-
-
-def test_create_issue_comment_not_found(monkeypatch):
-    """Unknown repository/PR raises APINotFound."""
-    monkeypatch.setattr(rest_common.requests, 'post',
-                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
-
-    with pytest.raises(github_rest.APINotFound):
-        github_rest.create_issue_comment(REPO_NAME, PR_NUMBER, COMMENT_BODY,
-                                         TOKEN, api_url=GITHUB_API_URL)
-
-
-def test_create_issue_comment_auth_error(monkeypatch):
-    """Invalid token (HTTP 401) raises APIAuthError."""
-    monkeypatch.setattr(rest_common.requests, 'post',
-                        lambda url, **kwargs: MockResponse({'message': 'Bad credentials'}, status_code=401))
-
-    with pytest.raises(github_rest.APIAuthError):
-        github_rest.create_issue_comment(REPO_NAME, PR_NUMBER, COMMENT_BODY,
-                                         TOKEN, api_url=GITHUB_API_URL)
-
-
-def test_edit_issue_comment(monkeypatch):
-    """Edits a comment and returns the updated comment as a dict."""
-    edited = {"id": COMMENT_ID, "body": COMMENT_BODY + ' (updated)'}
-    calls = []
-
-    def mock_patch(url, **kwargs):
-        calls.append((url, kwargs))
-        return MockResponse(edited)
-
-    monkeypatch.setattr(rest_common.requests, 'patch', mock_patch)
-
-    comment = github_rest.edit_issue_comment(REPO_NAME, COMMENT_ID, COMMENT_BODY + ' (updated)',
-                                             TOKEN, api_url=GITHUB_API_URL)
-
-    assert comment == edited
-    expected_url = f"{GITHUB_API_URL}/repos/{REPO_NAME}/issues/comments/{COMMENT_ID}"
-    assert calls[0][0] == expected_url
-    assert calls[0][1]['headers']['Authorization'] == f'Bearer {TOKEN}'
-    assert calls[0][1]['json'] == {'body': COMMENT_BODY + ' (updated)'}
-
-
-def test_edit_issue_comment_not_found(monkeypatch):
-    """Unknown comment id raises APINotFound."""
-    monkeypatch.setattr(rest_common.requests, 'patch',
-                        lambda url, **kwargs: MockResponse({'message': 'Not Found'}, status_code=404))
-
-    with pytest.raises(github_rest.APINotFound):
-        github_rest.edit_issue_comment(REPO_NAME, 12345, COMMENT_BODY, TOKEN, api_url=GITHUB_API_URL)

@@ -17,6 +17,9 @@ checking and a generic request function that are identical for the
 supported Git hosting platforms.
 """
 
+# Standard library imports
+from dataclasses import dataclass
+
 # Third party imports (anything installed into the local Python environment)
 import requests
 
@@ -37,6 +40,30 @@ class APIAuthError(APIError):
 # Maximum value supported by the GitHub and GitLab APIs for the
 # 'per_page' argument
 MAX_PER_PAGE = 100
+
+
+@dataclass(frozen=True)
+class Connection:
+    """
+    Bundles all information the stateless functions of the platform-specific
+    wrapper modules need to talk to a Git hosting platform API.
+
+    Instances are created by the connection layers (connections/github.py
+    and connections/gitlab.py), which own credential handling; the
+    platform-specific wrapper modules treat them as read-only data.
+
+    Attributes:
+        api_url (string): base URL of the platform's API
+            (e.g. 'https://api.github.com')
+        token (string): access token sent with every request
+            (empty string for unauthenticated requests)
+        timeout (float or tuple, optional): how long to wait for the server
+            to send data before giving up (see requests documentation);
+            None (the default) waits indefinitely
+    """
+    api_url: str
+    token: str = ''
+    timeout: float = None
 
 
 def map_http_error(status_code):

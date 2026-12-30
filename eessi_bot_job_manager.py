@@ -61,6 +61,7 @@ REQUIRED_CONFIG = {
         config.GIT_SETTING_HOSTING_PLATFORM],                         # required
     config.SECTION_GITHUB: [
         # config.GITHUB_SETTING_API_TIMEOUT,                            # unused
+        config.GITHUB_SETTING_API_URL,                                # required for github
         config.GITHUB_SETTING_APP_ID,                                 # required for github
         # config.GITHUB_SETTING_APP_NAME,                               # unused
         config.GITHUB_SETTING_INSTALLATION_ID,                        # required for github
@@ -68,7 +69,7 @@ REQUIRED_CONFIG = {
     config.SECTION_GITLAB: [
         config.GITLAB_SETTING_API_TIMEOUT,                            # required for gitlab
         # config.GITLAB_SETTING_BOT_NAME,                               # unused
-        config.GITLAB_SETTING_INSTANCE_URL],                          # required for gitlab
+        config.GITLAB_SETTING_API_URL],                               # required for gitlab
     config.SECTION_JOB_MANAGER: [
         config.JOB_MANAGER_SETTING_LOG_PATH,                          # required
         config.JOB_MANAGER_SETTING_JOB_IDS_DIR,                       # required

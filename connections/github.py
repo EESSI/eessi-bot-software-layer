@@ -15,118 +15,101 @@
 
 # Standard library imports
 from datetime import datetime, timedelta, timezone
-import time
-
-# Third party imports (anything installed into the local Python environment)
-import github
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
+from connections import github_rest, rest_common
 from tools import config, logging
 
-_token = None
-_gh = None
+# Information about the current installation access token (dictionary as
+# returned by github_rest.create_installation_access_token; includes 'token'
+# and 'expires_at'); None if no token has been created yet
+_token_info = None
+
+# API URL and timeout read from the configuration when a token is created
+_api_url = None
+_timeout = None
+
+# Tokens are renewed when less than this amount of time remains before they
+# expire (installation access tokens are valid for 1 hour)
+TOKEN_REFRESH_MARGIN = timedelta(minutes=30)
 
 
-def get_token():
+def parse_expires_at(expires_at):
     """
-    Generates a new access token for the installation (defined via app.cfg)
-    using the private key (path to key file defined via app.cfg). Attempts
-    to generate the token up to three times if the exception
-    (NotImplementedError) is caught.
+    Parses the expiration timestamp of an installation access token.
 
-    Note that installation access tokens last only for 1 hour. Expired tokens
-    need to be regenerated.
+    Args:
+        expires_at (string): expiration timestamp in ISO 8601 format, as
+            returned by the GitHub API (e.g. '2027-01-01T00:00:00Z')
+
+    Returns:
+        Timezone-aware datetime corresponding to the timestamp
+    """
+    return datetime.fromisoformat(expires_at.replace('Z', '+00:00'))
+
+
+def connect():
+    """
+    Creates an installation access token for the GitHub App installation
+    defined via the bot's configuration, and stores it together with the
+    connection parameters read from the configuration.
+
+    Creating the token involves an authenticated request to the GitHub API
+    (authorized by a JWT signed with the GitHub App's private key); hence,
+    a successful call to this function also verifies the app credentials
+    and the installation id. Exits if the token cannot be created.
 
     Args:
         No arguments
 
     Returns:
-        Created token or None
+        None (implicit)
     """
-
-    global _token
+    global _token_info, _api_url, _timeout
     cfg = config.read_config()
     github_cfg = cfg[config.SECTION_GITHUB]
     app_id = github_cfg.get(config.GITHUB_SETTING_APP_ID)
     installation_id = github_cfg.get(config.GITHUB_SETTING_INSTALLATION_ID)
     private_key_path = github_cfg.get(config.GITHUB_SETTING_PRIVATE_KEY)
-    private_key = ''
+    _timeout = int(github_cfg.get(config.GITHUB_SETTING_API_TIMEOUT, 10))
+    _api_url = github_cfg.get(config.GITHUB_SETTING_API_URL)
+    if not _api_url:
+        logging.error(f"Setting '{config.GITHUB_SETTING_API_URL}' in section "
+                      f"'{config.SECTION_GITHUB}' of the configuration is missing or empty!")
 
-    with open(private_key_path, 'r') as private_key_file:
-        private_key = private_key_file.read()
+    try:
+        with open(private_key_path, 'r') as private_key_file:
+            private_key = private_key_file.read()
 
-    tries = 3
-    for i in range(tries):
-        # If the config keys are not set, get_access_token will raise a NotImplementedError
-        # Returning NoneType token will stop the connection in get_instance
-        try:
-            github_integration = github.GithubIntegration(app_id, private_key)
-            _token = github_integration.get_access_token(installation_id)
-            break
-        except NotImplementedError as err:
-            if i < tries - 1:
-                # Increase wait times linearily for subsequent attempts.
-                n = 0.8
-                t = n*(i+1)
-                time.sleep(t)
-                continue
-            else:
-                logging.error(err)
-                _token = None
-
-    return _token
-
-
-def connect():
-    """
-    Creates an instance of Github using a newly created access token
-
-    Args:
-        No arguments
-
-    Returns:
-        Instance of Github
-    """
-    return github.Github(get_token().token)
+        _token_info = github_rest.create_installation_access_token(app_id, private_key,
+                                                                   installation_id,
+                                                                   api_url=_api_url,
+                                                                   timeout=_timeout)
+    except Exception as err:
+        logging.error(f"Failed to connect to GitHub: {err}")
 
 
 def get_instance():
     """
-    Returns an instance of Github (connection to GitHub) using an existing
-    instance or a renewed one if the access token has expired.
+    Returns a connection to GitHub (as a rest_common.Connection), based on an
+    installation access token for the GitHub App installation defined via the
+    bot's configuration.
+
+    Creates a new token if none exists yet or if the existing one expires in
+    less than TOKEN_REFRESH_MARGIN; otherwise reuses the cached token.
 
     Args:
         No arguments
 
     Returns:
-        Instance of Github
+        Connection (rest_common.Connection)
     """
-    global _gh
-
-    # Check if PyGithub version is < 1.56
-    if hasattr(github, 'GithubRetry'):
-        # Pygithub 2.x
-        time_now = datetime.now(timezone.utc)
+    if _token_info is None:
+        connect()
     else:
-        # Pygithub 1.x
-        time_now = datetime.utcnow()
+        expires_at = parse_expires_at(_token_info.get('expires_at'))
+        if datetime.now(timezone.utc) > (expires_at - TOKEN_REFRESH_MARGIN):
+            connect()
 
-    # Renew token already if expiry date is less then 30 min away.
-    refresh_time = timedelta(minutes=30)
-
-    if not _gh or (_token and time_now > (_token.expires_at - refresh_time)):
-        _gh = connect()
-    return _gh
-
-
-def token():
-    """
-    Returns the globally defined _token.
-
-    Args:
-        No arguments
-
-    Returns:
-        Token
-    """
-    return _token
+    return rest_common.Connection(api_url=_api_url, token=_token_info['token'],
+                                  timeout=_timeout)
