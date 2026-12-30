@@ -17,7 +17,6 @@ from typing import Union
 # (none)
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github, gitlab
 from tools.git import get_git_hosting_platform, GITHUB, GITLAB
 
 
@@ -59,6 +58,10 @@ class BaseEventInfo():
 
     @cached_property
     def comment_created_by(self):
+        raise NotImplementedError()
+
+    @cached_property
+    def comment_url(self):
         raise NotImplementedError()
 
     @cached_property
@@ -123,15 +126,6 @@ class GitHubEventInfo(BaseEventInfo):
         self._request_body = event_info["raw_request_body"]
 
     @cached_property
-    def _pr_obj(self):
-        pr_obj = None
-        if self.event_type == "pull_request" or self.is_pr_comment:
-            gh = github.get_instance()
-            repo = gh.get_repo(self.repo_name)
-            pr_obj = repo.get_pull(self.pr_number)
-        return pr_obj
-
-    @cached_property
     def action(self):
         return self.event_info["action"]
 
@@ -146,6 +140,10 @@ class GitHubEventInfo(BaseEventInfo):
     @cached_property
     def comment_created_by(self):
         return self._request_body["comment"]["user"]["login"]
+
+    @cached_property
+    def comment_url(self):
+        return self._request_body["comment"]["html_url"]
 
     @cached_property
     def event_id(self):
@@ -191,10 +189,8 @@ class GitHubEventInfo(BaseEventInfo):
         pr_base_branch = ""
         if self.event_type == "pull_request":
             pr_base_branch = self._request_body["pull_request"]["base"]["ref"]
-        elif self.is_pr_comment:
-            # issue_comment events do not include base branch info - retrieve via GH API
-            pr = self._pr_obj
-            pr_base_branch = pr.base.ref
+        # issue_comment events do not include base branch info; the pure
+        # EventInfo reports "" (resolving it is up to the harmonized layer)
         return pr_base_branch
 
     @cached_property
@@ -202,10 +198,8 @@ class GitHubEventInfo(BaseEventInfo):
         state = None
         if self.event_type == "pull_request":
             state = self._request_body["pull_request"]["merged"]
-        elif self.is_pr_comment:
-            # issue_comment events do not include merged status - retrieve via GH API
-            pr = self._pr_obj
-            state = pr.merged
+        # issue_comment events do not include merged status; the pure
+        # EventInfo reports None (resolving it is up to the harmonized layer)
         return state
 
     @cached_property
@@ -282,16 +276,20 @@ class GitLabEventInfo(BaseEventInfo):
     def comment_created_by(self):
         created_by_id = self._object_attributes["author_id"]
         triggered_by_id = self._request_body["user"]["id"]
-        # GL events only include the username of the user who triggered the event.
-        # E.g., if a comment was updated by someone other than the original author,
-        # we need to retrieve the name of the author from the server.
+        # GL note events only include the username of the user who triggered
+        # the event. For created notes (the only kind the bot acts on), that
+        # user is also the author of the note. For edited/updated notes (which
+        # the bot does not act on), the author's username may be missing from
+        # the payload; the pure EventInfo reports None in that case.
         if triggered_by_id == created_by_id:
             created_by = self._request_body["user"]["username"]
         else:
-            gl = gitlab.get_instance()
-            user = gl.users.get(created_by_id)
-            created_by = user.username
+            created_by = None
         return created_by
+
+    @cached_property
+    def comment_url(self):
+        return self._object_attributes["url"]
 
     @cached_property
     def event_id(self):
@@ -399,19 +397,34 @@ class GitLabEventInfo(BaseEventInfo):
 EventInfo = Union[GitHubEventInfo, GitLabEventInfo]
 
 
-def create_event_info_instance(event_info):
+def create_event_info_instance(event_info, harmonized=False):
     """
     Creates an EventInfo instance for the configured Git hosting platform.
 
     Args:
         event_info (dict): The event info dictionary created by PyGHee
+        harmonized (boolean, optional): if True, the platform-specific
+            instance is wrapped in a HarmonizedEventInfo
+            (tools/harmonized_event_info.py), which resolves information
+            that is missing from event payloads via the Git hosting
+            platform's API; if False (the default), the pure payload-only
+            instance is returned
 
     Returns:
         EventInfo instance or None
     """
     git_host = get_git_hosting_platform()
     if git_host == GITHUB:
-        return GitHubEventInfo(event_info)
+        event_info_object = GitHubEventInfo(event_info)
     elif git_host == GITLAB:
-        return GitLabEventInfo(event_info)
-    return None
+        event_info_object = GitLabEventInfo(event_info)
+    else:
+        return None
+
+    if harmonized:
+        # imported here rather than at module level to avoid a circular
+        # import (tools.harmonized_event_info imports this module)
+        from tools.harmonized_event_info import HarmonizedEventInfo
+        event_info_object = HarmonizedEventInfo(event_info_object)
+
+    return event_info_object

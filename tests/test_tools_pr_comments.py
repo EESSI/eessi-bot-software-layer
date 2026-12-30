@@ -1,5 +1,5 @@
-# Tests for functions defined in 'tools/pr_comments.py' of the EESSI
-# build-and-deploy bot, see https://github.com/EESSI/eessi-bot-software-layer
+# Tests for 'tools/pr_comments.py' of the EESSI build-and-deploy bot,
+# see https://github.com/EESSI/eessi-bot-software-layer
 #
 # The bot helps with requests to add software installations to the
 # EESSI software layer, see https://github.com/EESSI/software-layer
@@ -11,919 +11,485 @@
 #
 
 # Standard library imports
-import os
-import re
-from unittest.mock import patch
-
-# Third party imports (anything installed into the local Python environment)
 import pytest
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from tools.pr_comments import (
-    get_comment, get_submitted_job_comment, update_comment)
+from connections import rest_common
+from tools import pr_comments
 
 
-class MockIssueComment:
-    def __init__(self, body, edit_raises='0', edit_exception=Exception, comment_id=1):
-        self.body = body
-        self.edit_raises = edit_raises
-        self.edit_exception = edit_exception
-        self.edit_call_count = 0
-        self.id = comment_id
+REPO_NAME = "user/repo"
+PR_NUMBER = 400
 
-    def edit(self, body):
-        def should_raise_exception():
-            """
-            Determine whether or not an exception should be raised, based on value
-            of $TEST_RAISE_EXCEPTION
-            0: don't raise exception, return value as expected (call succeeds)
-            >0: decrease value by one, raise exception (call fails, retry may succeed)
-            always_raise: raise exception (call fails always)
-            get_issue_comments -> GetIssueCommentsException
-            """
-            should_raise = False
+GH_COMMENT_ID = 1234567890
+GH_PR_URL = f"https://github.com/{REPO_NAME}/pull/{PR_NUMBER}"
+GH_HTML_URL = f"https://github.com/{REPO_NAME}/issues/{PR_NUMBER}#issuecomment-{GH_COMMENT_ID}"
 
-            count_regex = re.compile('^[0-9]+$')
-
-            if self.edit_raises == 'always_raise':
-                should_raise = True
-            # if self.edit_raises is a number, raise exception when > 0 and
-            # decrement with 1
-            elif count_regex.match(self.edit_raises):
-                if int(self.edit_raises) > 0:
-                    should_raise = True
-                    self.edit_raises = str(int(self.edit_raises) - 1)
-
-            return should_raise
-
-        def no_sleep_after_edit(delay):
-            print(f"issue_comment.edit failed - sleeping {delay} s (mocked)")
-
-        self.edit_call_count = self.edit_call_count + 1
-        with patch('retry.api.time.sleep') as mock_sleep:
-            mock_sleep.side_effect = no_sleep_after_edit
-
-            if should_raise_exception():
-                raise self.edit_exception
-
-            self.body = body
+GL_NOTE_ID = 9876543210
+GL_MR_URL = f"https://gitlab.com/{REPO_NAME}/-/merge_requests/{PR_NUMBER}"
 
 
-class GetIssueCommentsException(Exception):
-    "Raised when pr.get_issue_comments fails in a test."
-    pass
+class StubConnections():
+    """Stands in for a connections wrapper module (connections.github /
+    connections.gitlab); provides fresh Connections with fixed attributes."""
 
+    def __init__(self, api_url):
+        self.api_url = api_url
+        # trips when an unexpected API interaction happens (used to prove
+        # that certain code paths do not contact the Git hosting platform)
+        self.instance_requested = False
 
-class GetIssueCommentException(Exception):
-    "Raised when pr.get_issue_comment fails in a test."
-    pass
-
-
-class IssueCommentEditException(Exception):
-    "Raised when issue_comment.edit fails in a test."
-    pass
+    def get_instance(self):
+        self.instance_requested = True
+        return rest_common.Connection(api_url=self.api_url, token="token")
 
 
 @pytest.fixture
-def pr_with_no_comments():
-    with patch('github.PullRequest.PullRequest') as mock_pr:
-        instance = mock_pr.return_value
-        instance.get_issue_comments.return_value = ()
-        yield instance
+def stub_github(monkeypatch):
+    """Replaces the GitHub connections wrapper used by pr_comments."""
+    stub = StubConnections("https://api.github.com")
+    monkeypatch.setattr(pr_comments, "github", stub)
+    return stub
 
 
 @pytest.fixture
-def pr_with_any_comment():
-    with patch('github.PullRequest.PullRequest') as mock_pr:
-        instance = mock_pr.return_value
-        instance.issue_comments = [MockIssueComment("foo")]
-        instance.get_issue_comments.return_value = instance.issue_comments
-        yield instance
-
-
-@pytest.fixture
-def pr_with_job_comment():
-    issue_comments = [MockIssueComment("submitted ... job id `42`")]
-    with patch('github.PullRequest.PullRequest') as mock_pr:
-        instance = mock_pr.return_value
-        instance.get_issue_comments.return_value = issue_comments
-        yield instance
-
-
-@pytest.fixture
-def pr_any_get_comment_retry():
-
-    issue_comments = [MockIssueComment("foo")]
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comments -> GetIssueCommentsException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comments_maybe_raise_exception():
-        if should_raise_exception():
-            raise GetIssueCommentsException
-
-        return issue_comments
-
-    def no_sleep_really(delay):
-        print(f"    get_issue_comments failed - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comments.side_effect = get_issue_comments_maybe_raise_exception
-        mock_sleep.side_effect = no_sleep_really
-
-        yield instance
-
-
-@pytest.fixture
-def pr_job_get_comment_retry():
-
-    issue_comments = [MockIssueComment("submitted ... job id `42`")]
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comments -> GetIssueCommentsException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comments_maybe_raise_exception():
-        if should_raise_exception():
-            raise GetIssueCommentsException
-
-        return issue_comments
-
-    def no_sleep_really(delay):
-        print(f"    get_issue_comments failed - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comments.side_effect = get_issue_comments_maybe_raise_exception
-        mock_sleep.side_effect = no_sleep_really
-
-        yield instance
-
-
-@pytest.fixture
-def issue_comment_edit_calls_fail_or_succeed():
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        edit(str + str) -> IssueCommentEditException
-        edit(str + int) -> TypeError
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def edit_maybe_raise_exception(arg):
-        if should_raise_exception():
-            raise IssueCommentEditException
-
-        return None
-
-    def no_sleep_really(delay):
-        print(f"issue_comment.edit failed - sleeping {delay} s (mocked)")
-
-    with patch('tests.test_tools_pr_comments.MockIssueComment') as mock_ic, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_ic.return_value
-        instance.edit.side_effect = edit_maybe_raise_exception
-        mock_sleep.side_effect = no_sleep_really
-
-        yield instance
-
-
-@pytest.fixture
-def issue_edit_first_call_succeeds():
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comment -> GetIssueCommentException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comment_maybe_raise_exception(cmnt_id):
-        if should_raise_exception():
-            raise GetIssueCommentException
-
-        return instance.issue_comments[0]
-
-    def do_not_sleep_really(delay):
-        print(f"edit_first_call_succeeds - retry - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comment.side_effect = get_issue_comment_maybe_raise_exception
-        instance.issue_comments = [
-                MockIssueComment("foo",
-                                 edit_raises='0',
-                                 edit_exception=IssueCommentEditException)]
-        mock_sleep.side_effect = do_not_sleep_really
-
-        yield instance
-
-
-@pytest.fixture
-def issue_edit_second_call_succeeds():
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comment -> GetIssueCommentException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comment_maybe_raise_exception(cmnt_id):
-        if should_raise_exception():
-            raise GetIssueCommentException
-
-        return instance.issue_comments[0]
-
-    def do_not_sleep_really(delay):
-        print(f"edit_second_call_succeeds - retry - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comment.side_effect = get_issue_comment_maybe_raise_exception
-        mock_sleep.side_effect = do_not_sleep_really
-        instance.issue_comments = [
-                MockIssueComment("foo",
-                                 edit_raises='1',
-                                 edit_exception=IssueCommentEditException)]
-
-        yield instance
-
-
-@pytest.fixture
-def issue_edit_five_calls_fail():
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comment -> GetIssueCommentException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comment_maybe_raise_exception(cmnt_id):
-        if should_raise_exception():
-            raise GetIssueCommentException
-
-        return instance.issue_comments[0]
-
-    def do_not_sleep_really(delay):
-        print(f"edit_five_calls_fail - retry - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comment.side_effect = get_issue_comment_maybe_raise_exception
-        mock_sleep.side_effect = do_not_sleep_really
-        instance.issue_comments = [
-                MockIssueComment("foo",
-                                 edit_raises='5',
-                                 edit_exception=IssueCommentEditException)]
-
-        yield instance
-
-
-@pytest.fixture
-def issue_edit_all_calls_fail():
-
-    def should_raise_exception():
-        """
-        Determine whether or not an exception should be raised, based on value
-        of $TEST_RAISE_EXCEPTION
-        0: don't raise exception, return value as expected (call succeeds)
-        >0: decrease value by one, raise exception (call fails, retry may succeed)
-        always_raise: raise exception (call fails always)
-        get_issue_comment -> GetIssueCommentException
-        """
-        should_raise = False
-
-        test_raise_exception = os.getenv('TEST_RAISE_EXCEPTION')
-        count_regex = re.compile('^[0-9]+$')
-
-        if test_raise_exception == 'always_raise':
-            should_raise = True
-        # if $TEST_RAISE_EXCEPTION is a number, raise exception when > 0 and
-        # decrement with 1
-        elif count_regex.match(test_raise_exception):
-            test_raise_exception = int(test_raise_exception)
-            if test_raise_exception > 0:
-                should_raise = True
-                os.environ['TEST_RAISE_EXCEPTION'] = str(test_raise_exception - 1)
-
-        return should_raise
-
-    def get_issue_comment_maybe_raise_exception(cmnt_id):
-        if should_raise_exception():
-            raise GetIssueCommentException
-
-        return instance.issue_comments[0]
-
-    def do_not_sleep_really(delay):
-        print(f"edit_always_fails - retry - sleeping {delay} s (mocked)")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr, \
-            patch('retry.api.time.sleep') as mock_sleep:
-        instance = mock_pr.return_value
-        instance.get_issue_comment.side_effect = get_issue_comment_maybe_raise_exception
-        mock_sleep.side_effect = do_not_sleep_really
-        instance.issue_comments = [
-                MockIssueComment("foo",
-                                 edit_raises='always_raise',
-                                 edit_exception=IssueCommentEditException)]
-
-        yield instance
-
-
-# tests for get_comment
-# cases Ax:
-#  - A1: no comment exist
-#  - A2: search string should be found
-#  - A3: search string should not be found
-#  - A4: calling get_issue_comments raises an Exception
-
-
-# case A1: no comment exist
-def test_get_comment_no_comment(pr_with_no_comments):
-    expected = None
-    actual = get_comment(pr_with_no_comments, "foo")
-    assert expected == actual
-
-
-# case A2: search string should be found
-def test_get_comment_found(pr_with_any_comment):
-    expected = MockIssueComment("foo").body
-    actual = get_comment(pr_with_any_comment, "foo").body
-    assert expected == actual
-
-
-# case A3: search string should not be found
-def test_get_comment_not_found(pr_with_any_comment):
-    expected = None
-    actual = get_comment(pr_with_any_comment, "bar")
-    assert expected == actual
-
-
-# case A4: calling get_issue_comments raises an Exception
-#   sub cases: always raises exception, raises exception ones,
-#              raises exception N times (N > tries)
-def test_get_comment_retry(pr_any_get_comment_retry):
-    # test whether get_comment retries multiple times when problems occur
-    #   when getting the comment;
-    # start with specifying that getting the comment should always fail
-    print("get_comment: always fail")
-    os.environ['TEST_RAISE_EXCEPTION'] = 'always_raise'
-    with pytest.raises(Exception) as err:
-        get_comment(pr_any_get_comment_retry, "foo")
-    assert err.type == GetIssueCommentsException
-
-    # getting comment should succeed on 2nd try (fail once)
-    print("get_comment: fail once")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    expected = "foo"
-    actual = get_comment(pr_any_get_comment_retry, "foo").body
-    assert expected == actual
-
-    # getting comment should fail 5 times, and get_comment only retries twice,
-    # so get_comment should fail with exception
-    print("get_comment: fail 5 times")
-    os.environ['TEST_RAISE_EXCEPTION'] = '5'
-    with pytest.raises(Exception) as err:
-        get_comment(pr_any_get_comment_retry, "foo")
-    assert err.type == GetIssueCommentsException
-
-
-# tests for get_submitted_job_comment
-# cases: same as/similar for get_comment (because get_submitted_job_comment is
-#   just a wrapper around get_comment)
-# cases Bx:
-#  - B1: no comment exist
-#  - B2: searched jobid should be found
-#  - B3: searched jobid should not be found
-#  - B4: calling get_comment raises an Exception
-
-
-# case B1: no comment exist
-def test_get_submitted_job_comment_no_comment(pr_with_no_comments):
-    expected = None
-    actual = get_submitted_job_comment(pr_with_no_comments, -1)
-    assert expected == actual
-
-
-# case B2: searched jobid should be found
-def test_get_submitted_job_comment_found(pr_with_job_comment):
-    expected = MockIssueComment("submitted ... job id `42`").body
-    actual = get_submitted_job_comment(pr_with_job_comment, 42).body
-    assert expected == actual
-
-
-# case B3: searched jobid should not be found
-def test_get_submitted_job_comment_not_found(pr_with_job_comment):
-    expected = None
-    actual = get_submitted_job_comment(pr_with_job_comment, 33)
-    assert expected == actual
-
-
-# case B4: calling get_comment raises an Exception
-#   sub cases: always raises exception, raises exception ones,
-#              raises exception N times (N > tries)
-def test_get_submitted_job_comment_retry(pr_job_get_comment_retry):
-    # test whether get_comment retries multiple times when problems occur
-    #   when getting the comment;
-    # start with specifying that getting the comment should always fail
-    print("get_submitted_job_comment: always fail")
-    os.environ['TEST_RAISE_EXCEPTION'] = 'always_raise'
-    with pytest.raises(Exception) as err:
-        get_submitted_job_comment(pr_job_get_comment_retry, 42)
-    assert err.type == GetIssueCommentsException
-
-    # getting comment should succeed on 2nd try (fail once)
-    print("get_submitted_job_comment: fail once")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    expected = "submitted ... job id `42`"
-    actual = get_submitted_job_comment(pr_job_get_comment_retry, 42).body
-    assert expected == actual
-
-    # getting comment should fail 5 times, and get_comment only retries twice,
-    # so get_comment should fail with exception
-    print("get_submitted_job_comment: fail 5 times")
-    os.environ['TEST_RAISE_EXCEPTION'] = '5'
-    with pytest.raises(Exception) as err:
-        get_submitted_job_comment(pr_job_get_comment_retry, 42)
-    assert err.type == GetIssueCommentsException
-
-
-# tests for update_comment
-# cases:
-#  - pr.get_issue_comment(cmnt_id): 1st None ==> no edit
-#      (patching pr.get_issue_comment via ContextManager to return None)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st succeeds
-#          (edit_raises='0')
-#      update_comment called with (str)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st-(N-1)th fail(err1), 2nd-Nth succeeds
-#          (edit_raises='1')
-#      update_comment called with (str)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st-Nth fail(err1)
-#          (edit_raises='N') or
-#          (edit_raises='always_raise')
-#      update_comment called with (str)
-#
-#  - SKIPPED pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: always fails (err2)
-#      update_comment called with (int)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st-Nth fail(err0) ==> no edit
-#      (TEST_RAISE_EXCEPTION='N')
-#      (TEST_RAISE_EXCEPTION='always_raise')
-#
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st succeeds
-#          (edit_raises='0')
-#      update_comment called with (str)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st-(N-1)th fail(err1), 2nd-Nth succeeds
-#          (edit_raises='1')
-#      update_comment called with (str)
-#
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st-Nth fail(err1)
-#          (edit_raises='N') or
-#          (edit_raises='always_raise')
-#      update_comment called with (str)
-#  Note, no need to repeat always failing(err2) edit. Plus it does not seem to be
-#  easy to test for TypeError of arguments in string concatenation when one
-#  operand is of type MockObject.
-#
-
-#  - pr.get_issue_comment(cmnt_id): 1st None ==> no edit
-#      (patching pr.get_issue_comment via ContextManager to return None)
-def test_update_comment_none(tmp_path):
-    log_file = os.path.join(tmp_path, "log.txt")
-
-    with patch('github.PullRequest.PullRequest') as mock_pr:
-        instance = mock_pr.return_value
-        instance.get_issue_comment.return_value = None
-
-        cmnt_id = 0
-        update = "body-0"
-        update_comment(cmnt_id, instance, update, log_file=log_file)
-
-        # log_file should exists
-        assert os.path.exists(log_file)
-
-        # log_file should contain error message ""
-        expected = f"no comment with id {cmnt_id}, skipping update '{update}'"
-        file = tmp_path.joinpath("log.txt")
-        actual = file.read_text()
-        # actual log message starts with a timestamp, hence we use 'in'
-        assert expected in actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st succeeds
-#          (edit_raises='0')
-#      update_comment called with (str)
-def test_update_comment_first_edit_succeeds(issue_edit_first_call_succeeds):
-    # issue_edit_first_call_succeeds provides one comment with "foo"
-    os.environ['TEST_RAISE_EXCEPTION'] = '0'
-    update_comment(0, issue_edit_first_call_succeeds, "-update")
-    expected = "foo-update"
-    actual = issue_edit_first_call_succeeds.issue_comments[0].body
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st-(N-1)th fail(err1), 2nd-Nth succeeds
-#          (edit_raises='1')
-#      update_comment called with (str)
-def test_update_comment_second_edit_succeeds(issue_edit_second_call_succeeds):
-    # issue_edit_second_call_succeeds provides one comment with "foo"
-    os.environ['TEST_RAISE_EXCEPTION'] = '0'
-    update_comment(0, issue_edit_second_call_succeeds, "-update")
-    expected = "foo-update"
-    actual = issue_edit_second_call_succeeds.issue_comments[0].body
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: 1st-Nth fail(err1)
-#          (edit_raises='N') or
-#          (edit_raises='always_raise')
-#      update_comment called with (str)
-def test_update_comment_five_edit_fail(tmp_path, issue_edit_five_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    # issue_edit_five_calls_fail provides one comment with "foo"
-    os.environ['TEST_RAISE_EXCEPTION'] = '0'
-    with pytest.raises(IssueCommentEditException):
-        update_comment(0, issue_edit_five_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has not been updated
-    expected = "foo"
-    actual = issue_edit_five_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if edit function was called 5 times
-    expected = 5
-    actual = issue_edit_five_calls_fail.issue_comments[0].edit_call_count
-    assert expected == actual
-
-
-def test_update_comment_all_edit_fail(tmp_path, issue_edit_all_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    # issue_edit_all_calls_fail provides one comment with "foo"
-    os.environ['TEST_RAISE_EXCEPTION'] = '0'
-    with pytest.raises(IssueCommentEditException):
-        update_comment(0, issue_edit_all_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has not been updated
-    expected = "foo"
-    actual = issue_edit_all_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if edit function was called 5 times
-    expected = 5
-    actual = issue_edit_all_calls_fail.issue_comments[0].edit_call_count
-    assert expected == actual
-
-
-# SKIP this test: update_comment concatenates the update (42) to the current
-# body which is a MockObject. It doesn't raise a TypeError as we would expect
-# in a real scenario where the current body is of type str.
-#  - pr.get_issue_comment(cmnt_id): 1st !None
-#      (TEST_RAISE_EXCEPTION='0')
-#    ==> edit: always fails (err2)
-#      update_comment called with (int)
-# def test_update_comment_edit_type_error(tmp_path, pr_with_any_comment):
-#     log_file = os.path.join(tmp_path, "log.txt")
-#     # pr_with_any_comment provides one comment with "foo"
-#     os.environ['TEST_RAISE_EXCEPTION'] = '0'
-#     #with pytest.raises(Exception) as err:
-#     update_comment(0, pr_with_any_comment, 42, log_file=log_file)
-#
-#     # we expect a TypeError
-#     #print(f"err.type = {err.type}")
-#     #assert err.type == TypeError
-#
-#     # log_file should not exists
-#     assert not os.path.exists(log_file)
-#
-#     # check that body has not been updated
-#     expected = "foo"
-#     actual = pr_with_any_comment.issue_comments[0].body
-#     assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-Nth fail(err0) ==> no edit
-#      (TEST_RAISE_EXCEPTION='N')
-def test_update_comment_five_get_issue_comment_fail(tmp_path, issue_edit_five_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    # issue_edit_five_calls_fail just provides retry testing for
-    # get_issue_comment
-    # since all calls to this shall fail, we don't use the edit part here
-    os.environ['TEST_RAISE_EXCEPTION'] = '5'
-    with pytest.raises(GetIssueCommentException):
-        update_comment(0, issue_edit_five_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has not been updated
-    expected = "foo"
-    actual = issue_edit_five_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 5 times
-    expected = 5
-    actual = issue_edit_five_calls_fail.get_issue_comment.call_count
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-Nth fail(err0) ==> no edit
-#      (TEST_RAISE_EXCEPTION='always_raise')
-def test_update_comment_all_get_issue_comment_fail(tmp_path, issue_edit_all_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    # issue_edit_all_calls_fail just provides retry testing for
-    # get_issue_comment
-    # since all calls to this shall fail, we don't use the edit part here
-    os.environ['TEST_RAISE_EXCEPTION'] = 'always_raise'
-    with pytest.raises(GetIssueCommentException):
-        update_comment(0, issue_edit_all_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has not been updated
-    expected = "foo"
-    actual = issue_edit_all_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 5 times
-    expected = 5
-    actual = issue_edit_all_calls_fail.get_issue_comment.call_count
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st succeeds
-#          (edit_raises='0')
-#      update_comment called with (str)
-def test_update_comment_second_get_call_first_edit(tmp_path, issue_edit_first_call_succeeds):
-    log_file = os.path.join(tmp_path, "log.txt")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    update_comment(0, issue_edit_first_call_succeeds, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has been updated
-    expected = "foo-update"
-    actual = issue_edit_first_call_succeeds.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 2 times
-    expected = 2
-    actual = issue_edit_first_call_succeeds.get_issue_comment.call_count
-    assert expected == actual
-
-    # check if edit function was called once
-    expected = 1
-    actual = issue_edit_first_call_succeeds.issue_comments[0].edit_call_count
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st-(N-1)th fail(err1), 2nd-Nth succeeds
-#          (edit_raises='1')
-#      update_comment called with (str)
-def test_update_comment_second_get_call_second_edit(tmp_path, issue_edit_second_call_succeeds):
-    log_file = os.path.join(tmp_path, "log.txt")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    update_comment(0, issue_edit_second_call_succeeds, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has been updated
-    expected = "foo-update"
-    actual = issue_edit_second_call_succeeds.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 2 times
-    expected = 2
-    actual = issue_edit_second_call_succeeds.get_issue_comment.call_count
-    assert expected == actual
-
-    # check if edit function was called 2 times
-    expected = 2
-    actual = issue_edit_second_call_succeeds.issue_comments[0].edit_call_count
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st-Nth fail(err1)
-#          (edit_raises='N') or
-#      update_comment called with (str)
-def test_update_comment_second_get_call_five_edits_fail(tmp_path, issue_edit_five_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    with pytest.raises(IssueCommentEditException):
-        update_comment(0, issue_edit_five_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has NOT been updated
-    expected = "foo"
-    actual = issue_edit_five_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 2 times
-    expected = 2
-    actual = issue_edit_five_calls_fail.get_issue_comment.call_count
-    assert expected == actual
-
-    # check if edit function was called 5 times
-    expected = 5
-    actual = issue_edit_five_calls_fail.issue_comments[0].edit_call_count
-    assert expected == actual
-
-
-#  - pr.get_issue_comment(cmnt_id): 1st-(N-1)th fail(err0), Nth !None
-#      (TEST_RAISE_EXCEPTION='1')
-#    ==> edit: 1st-Nth fail(err1)
-#          (edit_raises='always_raise')
-#      update_comment called with (str)
-def test_update_comment_second_get_call_all_edits_fail(tmp_path, issue_edit_all_calls_fail):
-    log_file = os.path.join(tmp_path, "log.txt")
-    os.environ['TEST_RAISE_EXCEPTION'] = '1'
-    with pytest.raises(IssueCommentEditException):
-        update_comment(0, issue_edit_all_calls_fail, "-update", log_file=log_file)
-
-    # log_file should not exists
-    assert not os.path.exists(log_file)
-
-    # check that body has NOT been updated
-    expected = "foo"
-    actual = issue_edit_all_calls_fail.issue_comments[0].body
-    assert expected == actual
-
-    # check if get_issue_comment function was called 2 times
-    expected = 2
-    actual = issue_edit_all_calls_fail.get_issue_comment.call_count
-    assert expected == actual
-
-    # check if edit function was called 5 times
-    expected = 5
-    actual = issue_edit_all_calls_fail.issue_comments[0].edit_call_count
-    assert expected == actual
+def stub_gitlab(monkeypatch):
+    """Replaces the GitLab connections wrapper used by pr_comments."""
+    stub = StubConnections("https://gitlab.example.com/api/v4")
+    monkeypatch.setattr(pr_comments, "gitlab", stub)
+    return stub
+
+
+def stub_git_host(monkeypatch, git_host):
+    """Makes the platform factories in pr_comments return the given platform."""
+    monkeypatch.setattr(pr_comments, "get_git_hosting_platform", lambda: git_host)
+
+
+def gh_comment_data(body="some comment"):
+    """Provides a comment dictionary as returned by the GitHub API."""
+    return {"id": GH_COMMENT_ID, "body": body, "html_url": GH_HTML_URL}
+
+
+def gl_note_data(body="some note"):
+    """Provides a note dictionary as returned by the GitLab API."""
+    return {"id": GL_NOTE_ID, "body": body}
+
+
+# Tests for constructor validation
+
+def test_constructor_requires_exactly_one_source(stub_github, stub_gitlab):
+    """Constructing a PRComment requires exactly one of 'body', 'id' or
+    'comment_data'."""
+    for kwargs in ({},                      # none provided
+                   {"body": "b", "id": 1},  # body and id
+                   {"body": "b", "comment_data": {}},   # body and comment_data
+                   {"id": 1, "comment_data": {}},       # id and comment_data
+                   {"body": "b", "id": 1, "comment_data": {}}):  # all three
+        with pytest.raises(ValueError):
+            pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, **kwargs)
+
+
+def test_constructor_rejects_blank_body_and_id(stub_github, stub_gitlab):
+    """Blank values for 'body' or 'id' are rejected."""
+    with pytest.raises(ValueError):
+        pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, body="   ")
+    with pytest.raises(ValueError):
+        pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, id="")
+
+
+def test_constructor_makes_no_api_calls(stub_github, stub_gitlab):
+    """Constructing a PRComment does not contact the Git hosting platform."""
+    pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, body="hello")
+    pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, id=1)
+    pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, comment_data=gh_comment_data())
+
+    pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, body="hello")
+    pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, id=1)
+    pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, comment_data=gl_note_data())
+
+    assert stub_github.instance_requested is False
+    assert stub_gitlab.instance_requested is False
+
+
+# Tests for GitHubPRComment
+
+def test_github_get_fetches_comment(stub_github, monkeypatch):
+    """get() retrieves the comment via the GitHub API and adopts its body."""
+    recorded = []
+
+    def fake_get_issue_comment(conn, repo_name, comment_id):
+        recorded.append((conn, repo_name, comment_id))
+        return gh_comment_data(body="fetched body")
+
+    monkeypatch.setattr(pr_comments.github_rest, "get_issue_comment", fake_get_issue_comment)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, id=GH_COMMENT_ID)
+    comment.get()
+
+    # fetched once, with a fresh connection and the comment's identifiers
+    assert len(recorded) == 1
+    conn, repo_name, comment_id = recorded[0]
+    assert isinstance(conn, rest_common.Connection)
+    assert repo_name == REPO_NAME
+    assert comment_id == GH_COMMENT_ID
+    assert comment.body == "fetched body"
+
+
+def test_github_create_posts_comment(stub_github, monkeypatch):
+    """create() posts the comment body and adopts the id of the response."""
+    recorded = []
+
+    def fake_create_issue_comment(conn, repo_name, pr_number, body):
+        recorded.append((repo_name, pr_number, body))
+        return gh_comment_data(body=body)
+
+    monkeypatch.setattr(pr_comments.github_rest, "create_issue_comment", fake_create_issue_comment)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, body="hello world")
+    comment.create()
+
+    assert recorded == [(REPO_NAME, PR_NUMBER, "hello world")]
+    assert comment.id == GH_COMMENT_ID
+
+
+def test_github_create_with_existing_id_skips_api(stub_github, monkeypatch):
+    """create() is a no-op (without contacting the API) if the comment
+    already has an id (guards against duplicate comments)."""
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, id=GH_COMMENT_ID)
+    comment.create()
+
+    # any API contact would have to go through the connections wrapper
+    assert stub_github.instance_requested is False
+
+
+def test_github_edit_updates_comment(stub_github, monkeypatch):
+    """edit() updates the comment via the GitHub API (comment already
+    retrieved, no additional fetch)."""
+    recorded = []
+
+    def fake_edit_issue_comment(conn, repo_name, comment_id, body):
+        recorded.append((repo_name, comment_id, body))
+        return gh_comment_data(body=body)
+
+    # the test performs a legitimate API call (the edit), so the broader
+    # 'no API contact' check cannot be used; instead, refetching is guarded
+    # by a mock that fails loudly if the comment is fetched despite the
+    # comment data already being present
+    def fail_get(*args, **kwargs):
+        raise AssertionError("comment must not be fetched again")
+
+    monkeypatch.setattr(pr_comments.github_rest, "edit_issue_comment", fake_edit_issue_comment)
+    monkeypatch.setattr(pr_comments.github_rest, "get_issue_comment", fail_get)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, comment_data=gh_comment_data(body="old"))
+    comment.edit("new body")
+
+    assert recorded == [(REPO_NAME, GH_COMMENT_ID, "new body")]
+    assert comment.body == "new body"
+
+
+def test_github_edit_without_comment_data_fetches_first(stub_github, monkeypatch):
+    """edit() fetches the comment first when it was constructed from an id
+    only."""
+    gets = []
+    edits = []
+
+    def fake_get_issue_comment(conn, repo_name, comment_id):
+        gets.append(comment_id)
+        return gh_comment_data(body="old")
+
+    def fake_edit_issue_comment(conn, repo_name, comment_id, body):
+        edits.append((comment_id, body))
+        return gh_comment_data(body=body)
+
+    monkeypatch.setattr(pr_comments.github_rest, "get_issue_comment", fake_get_issue_comment)
+    monkeypatch.setattr(pr_comments.github_rest, "edit_issue_comment", fake_edit_issue_comment)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, id=GH_COMMENT_ID)
+    comment.edit("new body")
+
+    assert gets == [GH_COMMENT_ID]
+    assert edits == [(GH_COMMENT_ID, "new body")]
+
+
+def test_github_append_extends_body(stub_github, monkeypatch):
+    """append() refetches the comment and edits it with body + text."""
+    edits = []
+
+    def fake_get_issue_comment(conn, repo_name, comment_id):
+        return gh_comment_data(body="old")
+
+    def fake_edit_issue_comment(conn, repo_name, comment_id, body):
+        edits.append(body)
+        return gh_comment_data(body=body)
+
+    monkeypatch.setattr(pr_comments.github_rest, "get_issue_comment", fake_get_issue_comment)
+    monkeypatch.setattr(pr_comments.github_rest, "edit_issue_comment", fake_edit_issue_comment)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, comment_data=gh_comment_data(body="stale"))
+    comment.append(" more")
+
+    # append refetches, so the appended text extends the fetched body
+    assert edits == ["old more"]
+
+
+# Tests for GitLabPRComment
+
+def test_gitlab_get_fetches_note(stub_gitlab, monkeypatch):
+    """get() retrieves the note via the GitLab API and adopts its body."""
+    recorded = []
+
+    def fake_get_mr_note(conn, repo_name, mr_number, note_id):
+        recorded.append((conn, repo_name, mr_number, note_id))
+        return gl_note_data(body="fetched note")
+
+    monkeypatch.setattr(pr_comments.gitlab_rest, "get_mr_note", fake_get_mr_note)
+
+    comment = pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, id=GL_NOTE_ID)
+    comment.get()
+
+    assert len(recorded) == 1
+    conn, repo_name, mr_number, note_id = recorded[0]
+    assert isinstance(conn, rest_common.Connection)
+    assert repo_name == REPO_NAME
+    assert mr_number == PR_NUMBER
+    assert note_id == GL_NOTE_ID
+    assert comment.body == "fetched note"
+
+
+def test_gitlab_create_posts_note(stub_gitlab, monkeypatch):
+    """create() posts the note body and adopts the id of the response."""
+    recorded = []
+
+    def fake_create_mr_note(conn, repo_name, mr_number, body):
+        recorded.append((repo_name, mr_number, body))
+        return gl_note_data(body=body)
+
+    monkeypatch.setattr(pr_comments.gitlab_rest, "create_mr_note", fake_create_mr_note)
+
+    comment = pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, body="hello world")
+    comment.create()
+
+    assert recorded == [(REPO_NAME, PR_NUMBER, "hello world")]
+    assert comment.id == GL_NOTE_ID
+
+
+def test_gitlab_edit_updates_note(stub_gitlab, monkeypatch):
+    """edit() updates the note via the GitLab API (comment already
+    retrieved, no additional fetch)."""
+    recorded = []
+
+    def fake_edit_mr_note(conn, repo_name, mr_number, note_id, body):
+        recorded.append((repo_name, mr_number, note_id, body))
+        return gl_note_data(body=body)
+
+    # the test performs a legitimate API call (the edit), so the broader
+    # 'no API contact' check cannot be used; instead, refetching is guarded
+    # by a mock that fails loudly if the note is fetched despite the
+    # comment data already being present
+    def fail_get(*args, **kwargs):
+        raise AssertionError("note must not be fetched again")
+
+    monkeypatch.setattr(pr_comments.gitlab_rest, "edit_mr_note", fake_edit_mr_note)
+    monkeypatch.setattr(pr_comments.gitlab_rest, "get_mr_note", fail_get)
+
+    comment = pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, comment_data=gl_note_data(body="old"))
+    comment.edit("new body")
+
+    assert recorded == [(REPO_NAME, PR_NUMBER, GL_NOTE_ID, "new body")]
+    assert comment.body == "new body"
+
+
+def test_gitlab_append_extends_body(stub_gitlab, monkeypatch):
+    """append() refetches the note and edits it with body + text."""
+    edits = []
+
+    def fake_get_mr_note(conn, repo_name, mr_number, note_id):
+        return gl_note_data(body="old")
+
+    def fake_edit_mr_note(conn, repo_name, mr_number, note_id, body):
+        edits.append(body)
+        return gl_note_data(body=body)
+
+    monkeypatch.setattr(pr_comments.gitlab_rest, "get_mr_note", fake_get_mr_note)
+    monkeypatch.setattr(pr_comments.gitlab_rest, "edit_mr_note", fake_edit_mr_note)
+
+    comment = pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, comment_data=gl_note_data(body="stale"))
+    comment.append(" more")
+
+    assert edits == ["old more"]
+
+
+# Tests for comment_url()
+
+def test_comment_url_github_uses_native_html_url(stub_github, monkeypatch):
+    """For GitHub, the URL is taken from the comment data (the API response
+    includes 'html_url'); the PR URL of the event is not used."""
+    stub_git_host(monkeypatch, pr_comments.GITHUB)
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, comment_data=gh_comment_data())
+    assert pr_comments.comment_url(GH_PR_URL, comment) == GH_HTML_URL
+
+
+def test_comment_url_gitlab_derives_from_event_pr_url(stub_gitlab, monkeypatch):
+    """For GitLab, the URL is derived from the MR URL of the event being
+    processed (the API responses for notes do not include a URL)."""
+    stub_git_host(monkeypatch, pr_comments.GITLAB)
+
+    comment = pr_comments.GitLabPRComment(REPO_NAME, PR_NUMBER, comment_data=gl_note_data())
+    expected = f"{GL_MR_URL}#note_{GL_NOTE_ID}"
+    assert pr_comments.comment_url(GL_MR_URL, comment) == expected
+
+
+def test_comment_url_unsupported_platform_returns_none(stub_github, monkeypatch):
+    """For an unsupported platform, None is reported."""
+    stub_git_host(monkeypatch, "unsupported")
+
+    comment = pr_comments.GitHubPRComment(REPO_NAME, PR_NUMBER, comment_data=gh_comment_data())
+    assert pr_comments.comment_url(GH_PR_URL, comment) is None
+
+
+# Tests for listing all comments of a PR/MR
+
+def test_github_pr_comments_list_wraps_comment_data(stub_github, monkeypatch):
+    """list() retrieves all comments via the GitHub API and wraps each
+    comment dictionary in a GitHubPRComment."""
+    recorded = []
+
+    def fake_list_issue_comments(conn, repo_name, pr_number, per_page=None):
+        recorded.append((repo_name, pr_number))
+        return [gh_comment_data(body="first"), gh_comment_data(body="second")]
+
+    monkeypatch.setattr(pr_comments.github_rest, "list_issue_comments", fake_list_issue_comments)
+
+    comments_instance = pr_comments.GitHubPRComments(REPO_NAME, PR_NUMBER)
+    comments = comments_instance.list()
+
+    assert recorded == [(REPO_NAME, PR_NUMBER)]
+    assert len(comments) == 2
+    assert all(isinstance(comment, pr_comments.GitHubPRComment) for comment in comments)
+    assert [comment.body for comment in comments] == ["first", "second"]
+    assert [comment.id for comment in comments] == [GH_COMMENT_ID, GH_COMMENT_ID]
+
+
+def test_gitlab_pr_comments_list_wraps_comment_data(stub_gitlab, monkeypatch):
+    """list() retrieves all notes via the GitLab API and wraps each note
+    dictionary in a GitLabPRComment."""
+    recorded = []
+
+    def fake_list_mr_notes(conn, repo_name, mr_number, per_page=None):
+        recorded.append((repo_name, mr_number))
+        return [gl_note_data(body="first"), gl_note_data(body="second")]
+
+    monkeypatch.setattr(pr_comments.gitlab_rest, "list_mr_notes", fake_list_mr_notes)
+
+    comments_instance = pr_comments.GitLabPRComments(REPO_NAME, PR_NUMBER)
+    comments = comments_instance.list()
+
+    assert recorded == [(REPO_NAME, PR_NUMBER)]
+    assert len(comments) == 2
+    assert all(isinstance(comment, pr_comments.GitLabPRComment) for comment in comments)
+    assert [comment.body for comment in comments] == ["first", "second"]
+    assert [comment.id for comment in comments] == [GL_NOTE_ID, GL_NOTE_ID]
+
+
+# Tests for the factory functions
+
+@pytest.mark.parametrize("git_host,comment_class,comments_class", [
+    (pr_comments.GITHUB, pr_comments.GitHubPRComment, pr_comments.GitHubPRComments),
+    (pr_comments.GITLAB, pr_comments.GitLabPRComment, pr_comments.GitLabPRComments),
+])
+def test_factories_dispatch_by_platform(stub_github, stub_gitlab, monkeypatch,
+                                        git_host, comment_class, comments_class):
+    """The factory functions return instances for the configured platform."""
+    stub_git_host(monkeypatch, git_host)
+
+    comment = pr_comments.create_pr_comment_instance(REPO_NAME, PR_NUMBER, body="hello")
+    assert type(comment) is comment_class
+
+    comments_instance = pr_comments.create_pr_comments_instance(REPO_NAME, PR_NUMBER)
+    assert type(comments_instance) is comments_class
+
+
+# Tests for create_comment()
+
+def make_config_with_chatlevel(chatlevel):
+    """Provides a config with a bot_control section setting the chatlevel."""
+    from tools import config
+    return {
+        config.SECTION_BOT_CONTROL: {
+            config.BOT_CONTROL_SETTING_CHATLEVEL: chatlevel,
+        }
+    }
+
+
+def test_create_comment_creates_when_chatlevel_sufficient(stub_github, monkeypatch):
+    """create_comment() creates the comment when the configured chatlevel is
+    at least the required one."""
+    from tools import config
+    monkeypatch.setattr(config, "read_config", lambda: make_config_with_chatlevel(chatlevel="BASIC"))
+    stub_git_host(monkeypatch, pr_comments.GITHUB)
+
+    created = []
+
+    def fake_create_issue_comment(conn, repo_name, pr_number, body):
+        created.append(body)
+        return gh_comment_data(body=body)
+
+    monkeypatch.setattr(pr_comments.github_rest, "create_issue_comment", fake_create_issue_comment)
+
+    comment = pr_comments.create_comment(REPO_NAME, PR_NUMBER, "hello", pr_comments.ChatLevels.BASIC)
+
+    assert created == ["hello"]
+    assert comment is not None
+    assert comment.id == GH_COMMENT_ID
+
+
+def test_create_comment_skipped_below_required_chatlevel(stub_github, monkeypatch):
+    """create_comment() does not create a comment (and does not contact the
+    API) when the configured chatlevel is below the required one."""
+    from tools import config
+    monkeypatch.setattr(config, "read_config", lambda: make_config_with_chatlevel(chatlevel="MINIMAL"))
+
+    def fail(*args, **kwargs):
+        raise AssertionError("API must not be contacted")
+
+    monkeypatch.setattr(pr_comments.github_rest, "create_issue_comment", fail)
+
+    comment = pr_comments.create_comment(REPO_NAME, PR_NUMBER, "hello", pr_comments.ChatLevels.BASIC)
+
+    assert comment is None
+    assert stub_github.instance_requested is False
+
+
+def test_create_comment_returns_none_without_id(stub_github, monkeypatch):
+    """create_comment() returns None if the created comment has no usable id
+    (something went wrong on the Git hosting platform side)."""
+    from tools import config
+    monkeypatch.setattr(config, "read_config", lambda: make_config_with_chatlevel(chatlevel="BASIC"))
+    stub_git_host(monkeypatch, pr_comments.GITHUB)
+
+    # API responds, but the response carries no id
+    monkeypatch.setattr(pr_comments.github_rest, "create_issue_comment",
+                        lambda *args: {"id": None, "body": "hello"})
+
+    comment = pr_comments.create_comment(REPO_NAME, PR_NUMBER, "hello", pr_comments.ChatLevels.BASIC)
+
+    assert comment is None
+
+
+def test_create_propagates_api_exception(stub_github, monkeypatch):
+    """An error response from the Git hosting platform propagates out of
+    create() uncaught (no retries at this layer; transport-level retry for
+    eligible errors may be added later)."""
+    from tools import config
+    monkeypatch.setattr(config, "read_config", lambda: make_config_with_chatlevel(chatlevel="BASIC"))
+    stub_git_host(monkeypatch, pr_comments.GITHUB)
+
+    def raise_not_found(*args, **kwargs):
+        raise rest_common.APINotFound("404 Not Found")
+
+    monkeypatch.setattr(pr_comments.github_rest, "create_issue_comment", raise_not_found)
+
+    with pytest.raises(rest_common.APINotFound):
+        pr_comments.create_comment(REPO_NAME, PR_NUMBER, "hello", pr_comments.ChatLevels.BASIC)

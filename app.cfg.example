@@ -25,6 +25,10 @@ hosting_platform = github
 # API timeout, time limit for requests to GitHub's REST API
 api_timeout = 10
 
+# The base URL of the GitHub API ('https://api.github.com' for github.com;
+# for GitHub Enterprise Server instances: 'https://HOSTNAME/api/v3')
+api_url = https://api.github.com
+
 # replace '123456' with the ID of your GitHub App; see https://github.com/settings/apps
 app_id = 123456
 
@@ -58,8 +62,8 @@ api_timeout = 10
 # Name used to refer to your bot instance - see comment for github.app_name config
 bot_name = MY-bot
 
-# The base URL of your GitLab instance
-instance_url = https://gitlab.com
+# The base URL of the GitLab API (includes the '/api/v4' path)
+api_url = https://gitlab.com/api/v4
 
 
 [bot_control]

@@ -18,7 +18,6 @@ from typing import Union
 from pyghee.utils import log
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from connections import github, gitlab
 from tools import config, logging, run_cmd
 
 
@@ -81,6 +80,10 @@ def connect_to_git_hosting_platform():
         None (implicit)
     """
     git_host = get_git_hosting_platform()
+    # imports are done here rather than at module level to avoid a circular
+    # import: the connections modules depend on tools.config, which in turn
+    # depends on this module (tools.git)
+    from connections import github, gitlab
     if git_host == GITHUB:
         github.connect()
     elif git_host == GITLAB:

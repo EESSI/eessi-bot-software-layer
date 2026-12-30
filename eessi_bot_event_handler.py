@@ -41,7 +41,7 @@ from tools.event_info import create_event_info_instance
 from tools.filter import FILTER_COMPONENT_INST
 from tools.git import connect_to_git_hosting_platform, get_app_name, get_git_hosting_platform
 from tools.permissions import check_command_permission
-from tools.pr_comments import ChatLevels, create_comment
+from tools.pr_comments import ChatLevels, comment_url, create_comment
 
 
 REQUIRED_CONFIG = {
@@ -102,14 +102,15 @@ REQUIRED_CONFIG = {
         config.GIT_SETTING_HOSTING_PLATFORM],                      # required
     config.SECTION_GITHUB: [
         config.GITHUB_SETTING_API_TIMEOUT,                         # required for github
+        config.GITHUB_SETTING_API_URL,                             # required for github
         config.GITHUB_SETTING_APP_ID,                              # required for github
         config.GITHUB_SETTING_APP_NAME,                            # required for github
         config.GITHUB_SETTING_INSTALLATION_ID,                     # required for github
         config.GITHUB_SETTING_PRIVATE_KEY],                        # required for github
     config.SECTION_GITLAB: [
         config.GITLAB_SETTING_API_TIMEOUT,                         # required for gitlab
-        config.GITLAB_SETTING_BOT_NAME,                            # required for gitlab
-        config.GITLAB_SETTING_INSTANCE_URL],                       # required for gitlab
+        config.GITLAB_SETTING_API_URL,                             # required for gitlab
+        config.GITLAB_SETTING_BOT_NAME],                           # required for gitlab
     # the poll interval setting is required for the alternative job handover
     # protocol (delayed_begin)
     config.SECTION_JOB_MANAGER: [
@@ -180,7 +181,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         Returns:
             None (implicit)
         """
-        event_info_object = create_event_info_instance(event_info)
+        event_info_object = create_event_info_instance(event_info, harmonized=True)
         super().handle_event(event_info_object, log_file)
 
     def handle_issue_comment_event(self, event_info, log_file=None):
@@ -205,14 +206,14 @@ class EESSIBotSoftwareLayer(PyGHee):
 
         action = event_info.action
         sender = event_info.event_triggered_by
-        owner = event_info.comment_created_by
+        comment_url = event_info.comment_url
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
         pr_url = event_info.pr_url
 
         # TODO add request body text (['comment']['body']) to log message when
         #      log level is set to debug
-        self.log(f"Comment in {pr_url} (owned by @{owner}) {action} by @{sender}")
+        self.log(f"Comment {action} by @{sender}: {comment_url}")
 
         app_name = get_app_name(self.cfg)
         command_response_fmt = self.cfg[config.SECTION_BOT_CONTROL][config.BOT_CONTROL_SETTING_COMMAND_RESPONSE_FMT]
@@ -587,8 +588,8 @@ class EESSIBotSoftwareLayer(PyGHee):
             else:
                 for job_id, issue_comment in submitted_jobs.items():
                     build_msg += f"\n  - submitted job `{job_id}`"
-                    if issue_comment and issue_comment.html_url:
-                        build_msg += f", for details & status see {issue_comment.html_url}"
+                    if issue_comment:
+                        build_msg += f", for details & status see {comment_url(event_info.pr_url, issue_comment)}"
         else:
             sender = event_info.event_triggered_by
             build_msg = f"\n  - account `{sender}` has NO permission to submit build jobs"
@@ -610,7 +611,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         self.log("processing bot command 'show_config'")
         issue_comment = self.handle_pull_request_opened_event(event_info, req_chatlevel=ChatLevels.MINIMAL)
         if issue_comment:
-            return f"\n  - added comment {issue_comment.html_url} to show configuration"
+            return f"\n  - added comment {comment_url(event_info.pr_url, issue_comment)} to show configuration"
 
     def handle_bot_command_status(self, event_info, bot_command):
         """
@@ -637,7 +638,7 @@ class EESSIBotSoftwareLayer(PyGHee):
 
         repo_name = event_info.repo_name
         pr_number = event_info.pr_number
-        status_table = get_build_jobs_status_table(repo_name, pr_number)
+        status_table = get_build_jobs_status_table(repo_name, pr_number, event_info.pr_url)
         self.log(f"Retrieved status table from PR comments: {status_table}")
 
         if 'last_build' in bot_command.general_args:
@@ -728,7 +729,7 @@ class EESSIBotSoftwareLayer(PyGHee):
         self.log(f"Overview of finished builds: comment '{comment_status}'")
         issue_comment = create_comment(repo_name, pr_number, comment_status, ChatLevels.MINIMAL)
         if issue_comment:
-            return f"\n  - added status comment {issue_comment.html_url}"
+            return f"\n  - added status comment {comment_url(event_info.pr_url, issue_comment)}"
         else:
             return "\n  - failed to create status comment"
 

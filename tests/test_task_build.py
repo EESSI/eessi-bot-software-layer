@@ -21,13 +21,13 @@ import re
 from unittest.mock import patch
 
 # Third party imports (anything installed into the local Python environment)
-from collections import namedtuple
 from datetime import datetime
 import pytest
 
 # Local application imports (anything from EESSI/eessi-bot-software-layer)
-from tasks.build import Job, create_pr_comment, get_build_jobs_status_table
+from tasks.build import Job, create_submitted_job_comment, get_build_jobs_status_table
 from tools import run_cmd, run_subprocess
+from tools import config
 from tools.build_params import EESSIBotBuildParams
 from tasks.build import ARG_TYPE_KEY_VALUE, ARG_TYPE_STR_VALUE
 from tools.event_info import GitHubEventInfo
@@ -36,7 +36,7 @@ from tools.pr_comments import PRCommentInfo
 
 # Local tests imports (reusing code from other tests)
 from tests.test_tools_event_info import get_event_info_from_file, GITHUB_EVENT_PATHS, COMMENT_CREATED
-from tests.test_tools_pr_comments import MockIssueComment
+from tests.test_tools_pr_comments import StubConnections
 
 
 def test_run_cmd(tmp_path):
@@ -155,319 +155,142 @@ def test_run_subprocess(tmp_path):
         assert "test in file" in fp.read()
 
 
-class CreateIssueCommentException(Exception):
-    "Raised when pr.create_issue_comment fails in a test."
-    pass
+# Helpers for testing create_submitted_job_comment
 
 
-# cases for testing create_pr_comment (essentially testing create_issue_comment)
-# - create_issue_comment succeeds immediately
-#   - returns !None --> create_pr_comment returns comment (with id == 1)
-#   - returns None --> create_pr_comment returns None
-# - create_issue_comment fails once, then succeeds
-#   - returns !None --> create_pr_comment returns comment (with id == 1)
-# - create_issue_comment always fails
-# - create_issue_comment fails 3 times
-#   - symptoms of failure: exception raised or return value of tested func None
+def install_fake_comment_creation(monkeypatch):
+    """Replaces the GitHub connections wrapper and the REST function used to
+    create PR comments; returns a list recording the posted comments."""
+    stub = StubConnections("https://api.github.com")
+    monkeypatch.setattr('tools.pr_comments.github', stub)
 
-# overall course of creating mocked objects
-# patch gh.get_repo(repo_name) --> returns a MockRepository
-# MockRepository provides repo.get_pull(pr_number) --> returns a MockPullRequest
-# MockPullRequest provides pull_request.create_issue_comment
+    created = []
 
-class CreateRepositoryException(Exception):
-    "Raised when gh.create_repo fails in a test, i.e., if repository already exists."
-    pass
+    def fake_create_issue_comment(conn, repo_name, pr_number, body):
+        created.append((repo_name, pr_number, body))
+        return {"id": 1, "body": body}
+
+    monkeypatch.setattr('tools.pr_comments.github_rest.create_issue_comment', fake_create_issue_comment)
+    return created
 
 
-class CreatePullRequestException(Exception):
-    "Raised when repo.create_pr fails in a test, i.e., if pull request already exists."
-    pass
-
-
-class MockGitHub:
-    def __init__(self):
-        self.repos = {}
-
-    def withLazy(self, lazy):
-        return self
-
-    def create_repo(self, repo_name):
-        if repo_name in self.repos:
-            raise CreateRepositoryException
-        else:
-            self.repos[repo_name] = MockRepository(repo_name)
-            return self.repos[repo_name]
-
-    def get_repo(self, repo_name):
-        repo = self.repos[repo_name]
-        return repo
-
-    def get_instance(self):
-        return self
-
-
-MockBase = namedtuple('MockBase', ['repo'])
-
-
-MockRepo = namedtuple('MockRepo', ['full_name'])
-
-
-class MockRepository:
-    def __init__(self, repo_name):
-        self.repo_name = repo_name
-        self.pull_requests = {}
-
-    def create_pr(self, pr_number, create_raises='0', create_exception=Exception, create_fails=False):
-        if pr_number in self.pull_requests:
-            raise CreatePullRequestException
-        else:
-            self.pull_requests[pr_number] = MockPullRequest(pr_number, create_raises,
-                                                            CreateIssueCommentException, create_fails)
-            self.pull_requests[pr_number].base = MockBase(MockRepo(self.repo_name))
-            return self.pull_requests[pr_number]
-
-    def get_pull(self, pr_number):
-        pr = self.pull_requests[pr_number]
-        return pr
-
-
-class MockPullRequest:
-    def __init__(self, pr_number, create_raises='0', create_exception=Exception, create_fails=False):
-        self.number = pr_number
-        self.issue_comments = []
-        self.create_fails = create_fails
-        self.create_raises = create_raises
-        self.create_exception = create_exception
-        self.create_call_count = 0
-        self.base = None
-
-    def create_issue_comment(self, body):
-        def should_raise_exception():
-            """
-            Determine whether or not an exception should be raised, based on value
-            of $TEST_RAISE_EXCEPTION
-            0: don't raise exception, return value as expected (call succeeds)
-            >0: decrease value by one, raise exception (call fails, retry may succeed)
-            always_raise: raise exception (call fails always)
-            create_issue_comment -> CreateIssueCommentException
-            """
-            should_raise = False
-
-            count_regex = re.compile('^[0-9]+$')
-
-            if self.create_raises == 'always_raise':
-                should_raise = True
-            # if self.create_raises is a number, raise exception when > 0 and
-            # decrement with 1
-            elif count_regex.match(self.create_raises):
-                if int(self.create_raises) > 0:
-                    should_raise = True
-                    self.create_raises = str(int(self.create_raises) - 1)
-
-            return should_raise
-
-        def no_sleep_after_create(delay):
-            print(f"pr.create_issue_comment failed - sleeping {delay} s (mocked)")
-
-        self.create_call_count = self.create_call_count + 1
-        with patch('retry.api.time.sleep') as mock_sleep:
-            mock_sleep.side_effect = no_sleep_after_create
-
-            if should_raise_exception():
-                raise self.create_exception
-
-            if self.create_fails:
-                return None
-            self.issue_comments.append(MockIssueComment(body))
-            return self.issue_comments[-1]
-
-    def get_issue_comments(self):
-        return self.issue_comments
+def make_git_repo_with_commit(tmp_path):
+    """Creates a Git repository with a single commit in the given directory."""
+    import subprocess
+    for git_cmd in (['git', 'init'],
+                    ['git', 'config', 'user.name', 'test'],
+                    ['git', 'config', 'user.email', 'test@test.com']):
+        subprocess.run(git_cmd, cwd=tmp_path, capture_output=True)
+    test_file = os.path.join(tmp_path, 'test.txt')
+    with open(test_file, 'w') as file:
+        file.write('test content')
+    subprocess.run(['git', 'add', '.'], cwd=tmp_path, capture_output=True)
+    subprocess.run(['git', 'commit', '-m', 'Initial commit'], cwd=tmp_path, capture_output=True)
 
 
 @pytest.fixture
-def mocked_github(request):
-    def no_sleep_after_create(delay):
-        print(f"pr.create_issue_comment failed - sleeping {delay} s (mocked)")
-
-    with patch('retry.api.time.sleep') as mock_sleep:
-        mock_sleep.side_effect = no_sleep_after_create
-        mock_gh = MockGitHub()
-
-        repo_name = "e2s2i/no_name"
-        marker1 = request.node.get_closest_marker("repo_name")
-        if marker1:
-            repo_name = marker1.args[0]
-        mock_repo = mock_gh.create_repo(repo_name)
-
-        pr_number = 1
-        marker2 = request.node.get_closest_marker("pr_number")
-        if marker2:
-            pr_number = marker2.args[0]
-        create_raises = '0'
-        marker3 = request.node.get_closest_marker("create_raises")
-        if marker3:
-            create_raises = marker3.args[0]
-        create_exception = CreateIssueCommentException
-        create_fails = False
-        marker5 = request.node.get_closest_marker("create_fails")
-        if marker5:
-            create_fails = marker5.args[0]
-        mock_repo.create_pr(pr_number, create_raises=create_raises,
-                            create_exception=create_exception, create_fails=create_fails)
-
-        yield mock_gh
-
-
-@pytest.fixture
-def github_pr_comment_event_info(request):
+def github_pr_comment_event_info():
     comment_created_event_path = GITHUB_EVENT_PATHS[COMMENT_CREATED]
     event_info_dict = get_event_info_from_file(comment_created_event_path)
-    event_info = GitHubEventInfo(event_info_dict)
-
-    repo_name_marker = request.node.get_closest_marker("repo_name")
-    if repo_name_marker:
-        event_info.repo_name = repo_name_marker.args[0]
-
-    pr_number_marker = request.node.get_closest_marker("pr_number")
-    if pr_number_marker:
-        event_info.pr_number = pr_number_marker.args[0]
-
-    yield event_info
+    yield GitHubEventInfo(event_info_dict)
 
 
-# case 1: create_issue_comment succeeds immediately
-#         returns !None --> create_pr_comment returns comment (with id == 1)
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-def test_create_pr_comment_succeeds(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
-    """Tests for function create_pr_comment."""
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-    # creating a PR comment
-    print("CREATING PR COMMENT")
+# Expected header lines of a submitted job comment, rendered from the
+# templates in tests/test_app.cfg ([submitted_job_comments] section) with
+# app name 'test-app-github', job accelerator 'fpga/magic' and build
+# parameters 'arch=amd/zen4,accel=nvidia/cc90'
+EXPECTED_HEADER_LINES = (
+    "New job on instance `test-app-github` for repository `EESSI`\n"
+    "Building on: `architecture`&nbsp;and accelerator `fpga/magic`\n"
+    "Building for: `amd/zen4`&nbsp;and accelerator `nvidia/cc90`\n"
+    "Job dir: `/symlink`\n"
+)
+
+
+def test_create_submitted_job_comment_composes_full_comment_body(monkeypatch, github_pr_comment_event_info,
+                                                                 tmp_path):
+    """Tests that create_submitted_job_comment composes the comment for a newly
+    submitted job from the configured templates (job handover protocol
+    'hold_release') and posts it via the generic PR comment machinery."""
+    created = install_fake_comment_creation(monkeypatch)
+    make_git_repo_with_commit(tmp_path)
+
     ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
+    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, 1, "fpga/magic", "user01", "")
     build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
 
-    repo_name = "EESSI/software-layer"
-    repo = mocked_github.get_repo(repo_name)
-    pr = repo.get_pull(pr_number)
+    comment = create_submitted_job_comment(job, "123", github_pr_comment_event_info, "/symlink", build_params)
 
-    job_id = "123"
-    symlink = "/symlink"
-    comment = create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
+    # the comment was created once, for the repository and PR of the event
+    assert len(created) == 1
+    repo_name, pr_number, body = created[0]
+    assert repo_name == github_pr_comment_event_info.repo_name
+    assert pr_number == github_pr_comment_event_info.pr_number
+
+    # the composed body starts with the header lines and the commit SHA line;
+    # the commit SHA is obtained via the same command the function under test
+    # uses ('git rev-parse FETCH_HEAD' in the job's working directory)
+    commit_sha, _, _ = run_cmd('git rev-parse FETCH_HEAD', 'Get commit SHA', tmp_path, raise_on_error=False)
+    commit_sha = commit_sha.strip() if commit_sha else ''
+    expected_prefix = EXPECTED_HEADER_LINES + f"Commit SHA: `{commit_sha}`\n"
+    assert body.startswith(expected_prefix)
+
+    # ... and continues with the status table; per the 'hold_release' job
+    # handover protocol, the job comment reports that the job awaits release
+    # by the job manager
+    assert re.search(r"\|date\|job status\|comment\|\n"
+                     r"\|-+\|-+\|-+\|\n"
+                     r"\|[A-Za-z]{3} \d{2} \d{2}:\d{2}:\d{2} UTC \d{4}\|submitted\|"
+                     r"job id `123` awaits release by job manager\|$",
+                     body)
+
+    # the created comment is returned, with id and body adopted from the API
+    # response
     assert comment.id == 1
-    # check if created comment includes jobid?
-    print("VERIFYING PR COMMENT")
-    comments = pr.get_issue_comments()
-    assert any(job_id in comment.body for comment in comments)
+    assert comment.body == body
 
 
-# case 2: create_issue_comment succeeds immediately
-#         returns None --> create_pr_comment returns None
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-@pytest.mark.create_fails(True)
-def test_create_pr_comment_succeeds_none(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
-    """Tests for function create_pr_comment."""
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-    # creating a PR comment
-    print("CREATING PR COMMENT")
+def test_create_submitted_job_comment_delayed_begin_protocol(monkeypatch, github_pr_comment_event_info, tmp_path):
+    """With the 'delayed_begin' job handover protocol, the status table reports
+    when the job will become eligible to start (derived from the job manager's
+    poll interval and the configured delay factor)."""
+    created = install_fake_comment_creation(monkeypatch)
+    make_git_repo_with_commit(tmp_path)
+
+    original_read_config = config.read_config
+
+    def read_config_delayed_begin(path='app.cfg'):
+        cfg = original_read_config(path)
+        cfg['buildenv']['job_handover_protocol'] = 'delayed_begin'
+        cfg['job_manager']['poll_interval'] = '30'
+        cfg['buildenv']['job_delay_begin_factor'] = '2'
+        return cfg
+
+    monkeypatch.setattr(config, 'read_config', read_config_delayed_begin)
+
     ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
+    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, 1, "fpga/magic", "user01", "")
     build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
 
-    job_id = "123"
-    symlink = "/symlink"
-    comment = create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
-    assert comment is None
+    comment = create_submitted_job_comment(job, "123", github_pr_comment_event_info, "/symlink", build_params)
 
+    assert len(created) == 1
+    body = created[0][2]
 
-# case 3: create_issue_comment fails once, then succeeds
-#         returns !None --> create_pr_comment returns comment (with id == 1)
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-@pytest.mark.create_raises("1")
-def test_create_pr_comment_raises_once_then_succeeds(monkeypatch, mocked_github, github_pr_comment_event_info,
-                                                     tmp_path):
-    """Tests for function create_pr_comment."""
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-    # creating a PR comment
-    print("CREATING PR COMMENT")
-    ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
-    build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
+    # same header as with the 'hold_release' protocol
+    commit_sha, _, _ = run_cmd('git rev-parse FETCH_HEAD', 'Get commit SHA', tmp_path, raise_on_error=False)
+    commit_sha = commit_sha.strip() if commit_sha else ''
+    expected_prefix = EXPECTED_HEADER_LINES + f"Commit SHA: `{commit_sha}`\n"
+    assert body.startswith(expected_prefix)
 
-    repo_name = "EESSI/software-layer"
-    repo = mocked_github.get_repo(repo_name)
-    pr = repo.get_pull(pr_number)
+    # eligibility is derived from poll interval (30s) and delay factor (2):
+    # 30 * 2 = 60 seconds
+    assert re.search(r"\|submitted\|job id `123` will be eligible to start in about 60 seconds\|$", body)
 
-    job_id = "123"
-    symlink = "/symlink"
-    comment = create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
     assert comment.id == 1
-    assert pr.create_call_count == 2
 
 
-# case 4: create_issue_comment always fails
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-@pytest.mark.create_raises("always_raise")
-def test_create_pr_comment_always_raises(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
-    """Tests for function create_pr_comment."""
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-    # creating a PR comment
-    print("CREATING PR COMMENT")
-    ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
-    build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
-
-    repo_name = "EESSI/software-layer"
-    repo = mocked_github.get_repo(repo_name)
-    pr = repo.get_pull(pr_number)
-
-    job_id = "123"
-    symlink = "/symlink"
-    with pytest.raises(Exception) as err:
-        create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
-    assert err.type == CreateIssueCommentException
-    assert pr.create_call_count == 3
-
-
-# case 5: create_issue_comment fails 3 times
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-@pytest.mark.create_raises("3")
-def test_create_pr_comment_three_raises(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
-    """Tests for function create_pr_comment."""
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-    # creating a PR comment
-    print("CREATING PR COMMENT")
-    ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
-    build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
-
-    repo_name = "EESSI/software-layer"
-    repo = mocked_github.get_repo(repo_name)
-    pr = repo.get_pull(pr_number)
-
-    job_id = "123"
-    symlink = "/symlink"
-    with pytest.raises(Exception) as err:
-        create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
-    assert err.type == CreateIssueCommentException
-    assert pr.create_call_count == 3
-
-
-@pytest.mark.repo_name("test_repo")
-@pytest.mark.pr_number(999)
-def test_create_read_metadata_file(mocked_github, tmp_path):
+def test_create_read_metadata_file(tmp_path):
     """Tests for function create_metadata_file."""
     # create some test data
     ym = datetime.today().strftime('%Y.%m')
@@ -548,46 +371,12 @@ def test_create_read_metadata_file(mocked_github, tmp_path):
         create_metadata_file(job5, job_id5, pr_comment)
 
 
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
-def test_create_pr_comment_with_commit_sha(monkeypatch, mocked_github, github_pr_comment_event_info, tmp_path):
-    """Tests that create_pr_comment includes commit SHA from cloned repo."""
-    import subprocess
-    monkeypatch.setattr('tools.pr_comments.github', mocked_github)
-
-    # Set up a git repo in tmp_path with a commit
-    subprocess.run(['git', 'init'], cwd=tmp_path, capture_output=True)
-    subprocess.run(['git', 'config', 'user.name', 'test'], cwd=tmp_path, capture_output=True)
-    subprocess.run(['git', 'config', 'user.email', 'test@test.com'], cwd=tmp_path, capture_output=True)
-    test_file = os.path.join(tmp_path, 'test.txt')
-    with open(test_file, 'w') as f:
-        f.write('test content')
-    subprocess.run(['git', 'add', '.'], cwd=tmp_path, capture_output=True)
-    subprocess.run(['git', 'commit', '-m', 'Initial commit'], cwd=tmp_path, capture_output=True)
-
-    ym = datetime.today().strftime('%Y.%m')
-    pr_number = 1
-    job = Job(tmp_path, "test/architecture", "EESSI", "--speed-up", ym, pr_number, "fpga/magic", "user01", "")
-    build_params = EESSIBotBuildParams("arch=amd/zen4,accel=nvidia/cc90")
-
-    job_id = "123"
-    symlink = "/symlink"
-    comment = create_pr_comment(job, job_id, github_pr_comment_event_info, symlink, build_params)
-
-    # Get the actual commit SHA
-    result = subprocess.run(['git', 'rev-parse', 'FETCH_HEAD'], cwd=tmp_path, capture_output=True, text=True)
-    expected_sha = result.stdout.strip()
-
-    assert comment.id == 1
-    assert f"Commit SHA: `{expected_sha}`" in comment.body
-
-
 # Classes mocking PRComment and PRComments classes
 # For use in test_get_build_jobs_status_table
 class MockPRComment:
-    def __init__(self, body, html_url):
+    def __init__(self, body, comment_data):
         self.body = body
-        self.html_url = html_url
+        self.comment_data = comment_data
 
 
 class MockPRComments:
@@ -598,19 +387,9 @@ class MockPRComments:
         return self._comments
 
 
-@pytest.mark.repo_name("EESSI/software-layer")
-@pytest.mark.pr_number(1)
 def test_get_build_jobs_status_table(monkeypatch):
-    """Tests that request_bot_build_issue_comments extracts commit SHA."""
-    from tools import config as build_config
-    original_read_config = build_config.read_config
-
-    def mock_read_config(path='app.cfg'):
-        cfg = original_read_config(path)
-        return cfg
-
-    monkeypatch.setattr('tasks.build.config.read_config', mock_read_config)
-
+    """Tests that get_build_jobs_status_table extracts build job information
+    from the comments on a PR."""
     comment_body = "\n".join([
         "New job on instance `pytest` for repository `EESSI/software-layer`",
         "Building on: `x86_64/generic`",
@@ -621,13 +400,15 @@ def test_get_build_jobs_status_table(monkeypatch):
         "|----------|----------|------------------------|",
         "|Jan 01 00:00:00 UTC 2025|finished|SUCCESS|",
     ])
-    comments = [MockPRComment(body=comment_body, html_url="https://example.com")]
+    comments = [MockPRComment(body=comment_body, comment_data={"html_url": "https://example.com"})]
     pr_comments = MockPRComments(comments)
+    pr_url = "https://github.com/EESSI/software-layer/pull/1"
     with patch("tasks.build.create_pr_comments_instance", return_value=pr_comments):
-        status_table = get_build_jobs_status_table("EESSI/software-layer", 1)
+        status_table = get_build_jobs_status_table("EESSI/software-layer", 1, pr_url)
 
     assert status_table['commit sha'] == ['abc123']
     assert status_table['result'] == [':grin: SUCCESS']
+    assert status_table['url'] == ["https://example.com"]
 
 
 class TestValidateArgs:

@@ -11,10 +11,7 @@
 #
 # license: GPLv2
 #
-PyGithub
-python-gitlab==6.5.0;python_version=="3.9" # Last version with Python 3.9 support
-python-gitlab==8.3.0;python_version>="3.10" # Most recent version on 2026-05-04
+requests>=2.34.2 # HTTP library used by the REST API wrappers (connections/*_rest.py)
 Waitress>=3.0.1 # required to fix vulnerabilities detected by scorecards
 cryptography>=44.0.1 # required to fix vulnerabilities detected by scorecards
 PyGHee>=0.2.0
-retry

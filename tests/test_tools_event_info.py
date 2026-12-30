@@ -24,8 +24,8 @@ from tools import event_info, git
 
 # All properties to be implemented by the EventInfo classes
 EVENT_INFO_PROPERTIES = [
-    "action", "comment_id", "comment_body", "comment_created_by", "event_id",
-    "event_triggered_by", "event_type", "is_pr_comment", "label_name",
+    "action", "comment_id", "comment_body", "comment_created_by", "comment_url",
+    "event_id", "event_triggered_by", "event_type", "is_pr_comment", "label_name",
     "pr_number", "pr_title", "pr_base_branch", "pr_merged_status", "pr_url",
     "repo_name", "repo_git_https", "repo_git_ssh",
 ]
@@ -82,76 +82,6 @@ class MockRequest():
         self.json = event["json"]
         self.data = json.dumps(self.json).encode()
         self.headers = CaseInsensitiveDict(event["headers"])
-
-
-# Mock class imitating PyGithub's PullRequestPart class
-class MockPullRequestPart():
-    def __init__(self, branch):
-        self.ref = branch.get("ref")
-
-
-# Mock class imitating PyGithub's PullRequest class
-class MockPullRequest():
-    def __init__(self, pr):
-        if "base" in pr:
-            self.base = MockPullRequestPart(pr["base"])
-        else:
-            self.base = None
-        self.merged = pr.get("merged")
-
-    def is_merged(self):
-        return self.merged
-
-
-# Mock class imitating PyGithub's Repository class
-class MockRepository():
-    def __init__(self, prs):
-        self._prs = {pr_number: MockPullRequest(pr) for pr_number, pr in prs.items()}
-
-    def get_pull(self, number):
-        pr = self._prs.get(number)
-        if pr is None:
-            raise ValueError(f"PR '{number}' does not exist!")
-        return pr
-
-
-# Mock class imitating PyGithub's Github class
-class MockGithub():
-    def __init__(self, repos):
-        self._repos = {repo_name: MockRepository(prs) for repo_name, prs in repos.items()}
-
-    # 'lazy' unused, added for compatibility with the original method
-    def get_repo(self, full_name_or_id, lazy=False):
-        repo = self._repos.get(full_name_or_id)
-        if repo is None:
-            raise ValueError(f"Repository '{full_name_or_id}' does not exist!")
-        return repo
-
-
-# Mock class handling individual user information in MockGitlab
-class MockGitlabUser():
-    def __init__(self, id, username):
-        self.id = id
-        self.username = username
-
-
-# Mock class handling collections of users in MockGitlab
-class MockGitlabUsers():
-    def __init__(self, users):
-        # Store ID -> User mappings
-        self._users = {id: MockGitlabUser(id, username) for id, username in users.items()}
-
-    def get(self, id, *_args, **_kwargs):
-        user = self._users.get(id)
-        if user is None:
-            raise ValueError("User does not exist!")
-        return user
-
-
-# Mock class imitating python-gitlab's Gitlab class
-class MockGitlab():
-    def __init__(self, users=None):
-        self.users = MockGitlabUsers(users)
 
 
 # Read event from file, create a MockRequest and return event_info dict from PyGHee's get_event_info()
@@ -257,35 +187,19 @@ def test_GitHubEventInfo(_):
     assert event_info_obj.is_pr_comment is True
     assert event_info_obj.comment_id == event_info_dict["raw_request_body"]["comment"]["id"]
     assert event_info_obj.comment_body == event_info_dict["raw_request_body"]["comment"]["body"]
+    assert event_info_obj.comment_url == event_info_dict["raw_request_body"]["comment"]["html_url"]
     assert event_info_obj.pr_number == event_info_dict["raw_request_body"]["issue"]["number"]
     assert event_info_obj.pr_title == event_info_dict["raw_request_body"]["issue"]["title"]
     assert event_info_obj.pr_url == event_info_dict["raw_request_body"]["issue"]["pull_request"]["html_url"]
 
-    repo_name = event_info_obj.repo_name
-    pr_number = event_info_obj.pr_number
-
-    # Test retrieval of PR merged status for PR issue_comment event
-    # Test PR merged
-    with patch("tools.event_info.github.get_instance") as mock_get_instance:
-        mock_get_instance.return_value = MockGithub({repo_name: {pr_number: {"merged": True}}})
-        assert event_info_obj.pr_merged_status is True
-        mock_get_instance.assert_called_once()
-
-    event_info_obj = event_info.create_event_info_instance(event_info_dict)
-
-    # Test PR not merged
-    with patch("tools.event_info.github.get_instance") as mock_get_instance:
-        mock_get_instance.return_value = MockGithub({repo_name: {pr_number: {"merged": False}}})
-        assert event_info_obj.pr_merged_status is False
-        mock_get_instance.assert_called_once()
-
-    event_info_obj = event_info.create_event_info_instance(event_info_dict)
-
-    # Test retrieval of PR base branch for PR issue_comment event
-    with patch("tools.event_info.github.get_instance") as mock_get_instance:
-        mock_get_instance.return_value = MockGithub({repo_name: {pr_number: {"base": {"ref": "base-branch"}}}})
-        assert event_info_obj.pr_base_branch == "base-branch"
-        mock_get_instance.assert_called_once()
+    # Test PR-specific properties for issue_comment events: the payload does
+    # not include base branch or merged status; the pure EventInfo classes
+    # report "" and None, respectively, without contacting the Git hosting
+    # platform (only the base branch is resolved by the harmonized layer;
+    # the merged status is only consumed for pull_request events, whose
+    # payloads include it)
+    assert event_info_obj.pr_base_branch == ""
+    assert event_info_obj.pr_merged_status is None
 
     # Test issue_comment created
     assert event_info_obj.action == "created"
@@ -400,6 +314,7 @@ def test_GitLabEventInfo(_):
     assert event_info_obj.is_pr_comment is True
     assert event_info_obj.comment_id == event_info_dict["raw_request_body"]["object_attributes"]["id"]
     assert event_info_obj.comment_body == event_info_dict["raw_request_body"]["object_attributes"]["note"]
+    assert event_info_obj.comment_url == event_info_dict["raw_request_body"]["object_attributes"]["url"]
     assert event_info_obj.pr_number == event_info_dict["raw_request_body"]["merge_request"]["iid"]
     assert event_info_obj.pr_title == event_info_dict["raw_request_body"]["merge_request"]["title"]
     assert event_info_obj.pr_base_branch == event_info_dict["raw_request_body"]["merge_request"]["target_branch"]
@@ -412,24 +327,19 @@ def test_GitLabEventInfo(_):
     assert event_info_obj.comment_created_by == event_info_dict["raw_request_body"]["user"]["username"]
     assert event_info_obj.comment_created_by == event_info_obj.event_triggered_by
 
-    # Store the author of the comment
-    user_dict = event_info_dict["raw_request_body"]["user"]
-    users = {user_dict["id"]: user_dict["username"]}
-    comment_created_by = user_dict["username"]
-
     # Test properties for issue_comment edited
     event_info_dict = get_event_info_from_file(GITLAB_EVENT_PATHS[COMMENT_EDITED])
     event_info_obj = event_info.create_event_info_instance(event_info_dict)
     assert event_info_obj.event_type == "issue_comment"
     assert event_info_obj.action == "edited"
 
-    # Check who created vs. updated the comment - should be different users
+    # Check who created vs. updated the comment - should be different users;
+    # the payload only includes the username of the user who triggered the
+    # event (the editor), not of the comment's author, so the pure EventInfo
+    # reports None (the bot does not act on edited notes, so the author is
+    # never resolved)
     assert event_info_obj.event_triggered_by == event_info_dict["raw_request_body"]["user"]["username"]
-    with patch("tools.event_info.gitlab.get_instance") as mock_get_instance:
-        mock_get_instance.return_value = MockGitlab(users)
-        assert event_info_obj.comment_created_by == comment_created_by
-        mock_get_instance.assert_called()
-    assert event_info_obj.event_triggered_by != event_info_obj.comment_created_by
+    assert event_info_obj.comment_created_by is None
 
     # Test handling of non-PR comments
     # Test Issue comment handling - should return defaults

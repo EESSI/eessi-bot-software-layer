@@ -38,7 +38,7 @@ import tools.filter as tools_filter
 from tools.git import create_git_repository_instance, get_app_name, get_git_hosting_platform, \
     ERROR_GIT_APPLY, ERROR_GIT_CHECKOUT, ERROR_GIT_CLONE, ERROR_GIT_DIFF, ERROR_GIT_FETCH, ERROR_MAKE_DIRS, \
     GIT_HOST_DISPLAY_NAMES
-from tools.pr_comments import ChatLevels, PRCommentInfo, create_comment, create_pr_comment_instance, \
+from tools.pr_comments import ChatLevels, PRCommentInfo, comment_url, create_comment, create_pr_comment_instance, \
     create_pr_comments_instance
 from tools.build_params import BUILD_PARAM_ARCH, BUILD_PARAM_ACCEL
 
@@ -1147,7 +1147,7 @@ def submit_job(job, cfg):
     return job_id, symlink
 
 
-def create_pr_comment(job, job_id, event_info, symlink, build_params):
+def create_submitted_job_comment(job, job_id, event_info, symlink, build_params):
     """
     Create a comment to the pull request for a newly submitted job
 
@@ -1294,7 +1294,7 @@ def submit_build_jobs(event_info, action_filter, build_params):
         job_id, symlink = submit_job(job, cfg)
 
         # create pull request comment to report about the submitted job
-        pr_comment = create_pr_comment(job, job_id, event_info, symlink, build_params)
+        pr_comment = create_submitted_job_comment(job, job_id, event_info, symlink, build_params)
         job_id_to_comment_map[job_id] = pr_comment
 
         git_host = get_git_hosting_platform(cfg)
@@ -1422,13 +1422,15 @@ class PartialFormatDict(dict):
         return "{" + key + "}"
 
 
-def get_build_jobs_status_table(repo_name, pr_number):
+def get_build_jobs_status_table(repo_name, pr_number, pr_url):
     """
     Retrieve and parse the comments on a PR, generating a status table for build jobs.
 
     Args:
         repo_name (string): name of the repository (format USER_OR_ORGANISATION/REPOSITORY)
         pr_number (int): number of the PR
+        pr_url (string): URL of the PR/MR referred to by the event being processed;
+            used to determine the web URL of the PR comments
 
     Returns:
         status_table (dict): dictionary with 'on arch', 'for arch', 'for repo', 'date',
@@ -1570,7 +1572,7 @@ def get_build_jobs_status_table(repo_name, pr_number):
                 if row['job status'] == 'finished':
                     date = row['date']
                     status = row['job status']
-                    url = comment.html_url
+                    url = comment_url(pr_url, comment)
                     if 'FAILURE' in row['comment']:
                         result = ':cry: FAILURE'
                     elif 'SUCCESS' in row['comment']:
@@ -1584,7 +1586,7 @@ def get_build_jobs_status_table(repo_name, pr_number):
                     # It is useful to know a job is submitted, running, etc
                     date = row['date']
                     status = row['job status']
-                    url = comment.html_url
+                    url = comment_url(pr_url, comment)
                     result = row['comment']
                 else:
                     # Don't do anything for the test line for now - we might add an extra entry to the status
